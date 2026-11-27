@@ -29,6 +29,7 @@ _fn_build_nixos_system() {
     NIX_SSHOPTS="-p $binary_cache_ssh_port" \
         nix copy \
         --to "ssh-ng://$binary_cache_user@$binary_cache_host" \
+        --no-check-sigs \
         --substitute-on-destination \
         ./result
     echo "✔️ Populated the Nix binary cache at $binary_cache_host"
