@@ -4,16 +4,11 @@
   lib,
   pkgs,
   ...
-}@inputs:
+}:
 
 let
   cfg = config.phip1611.common.user-env;
-  pkgsUnstable = import inputs.nixpkgs-unstable {
-    system = pkgs.stdenv.hostPlatform.system;
-    config = {
-      allowUnfree = true;
-    };
-  };
+  inherit (pkgs) pkgsUnstable;
 in
 {
   imports = [
@@ -25,6 +20,11 @@ in
     programs._1password-gui.enable = true;
     programs._1password-gui.polkitPolicyOwners = [ cfg.username ];
     programs.firefox.enable = true;
+
+    # https://github.com/NixOS/nixpkgs/issues/590447
+    nixpkgs.config.permittedInsecurePackages = lib.optionals cfg.withDevCAndRust [
+      "clion-2026.2.4.1"
+    ];
 
     users.users."${cfg.username}".packages =
       (
@@ -49,7 +49,7 @@ in
         gimp3
         # gimp3-with-plugins
         gparted
-        libreoffice-fresh
+        libreoffice-stable
         screen-message
         signal-desktop
         spotify
@@ -71,7 +71,9 @@ in
         ]
       ))
       ++ (lib.optionals cfg.withMedia (
-        with pkgsUnstable;
+        # TODO use unstable again once Qt build error is gone
+        # with pkgsUnstable;
+        with pkgs;
         [
           audacity
         ]

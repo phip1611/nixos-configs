@@ -24,11 +24,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1777920203,
-        "narHash": "sha256-+noSnE9X54RyShOvP77knprdM7dIKCPdLALkp/qWqt0=",
+        "lastModified": 1794211903,
+        "narHash": "sha256-SJdwb2/7w7d+88gmrZLhcj4Vx8zf9seJEWSEMqimkY4=",
         "owner": "phip1611",
         "repo": "dd-systems-meetup-website",
-        "rev": "8a69ebcfeb49fa798fa5b2a110ce15e448d75148",
+        "rev": "67861c502a52b0251d09fcc130cde003c6b0a9b2",
         "type": "github"
       },
       "original": {
@@ -44,16 +44,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1779506708,
-        "narHash": "sha256-QOD/CNm196nCJRheux/URi4/HE66fthdOMqCJoPP1Y0=",
+        "lastModified": 1795827905,
+        "narHash": "sha256-Udjs2j0EkvK+qGXKHRIQwXWRgzNBIl4oXSUktuOzbmQ=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "3ee51fbdac8c8bdfe1e7e1fcaba6520a563f394f",
+        "rev": "5f5abf5eb8de62d954232f3797b5bf4505656b91",
         "type": "github"
       },
       "original": {
         "owner": "nix-community",
-        "ref": "release-25.11",
+        "ref": "master",
         "repo": "home-manager",
         "type": "github"
       }
@@ -65,11 +65,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1776932831,
-        "narHash": "sha256-EldLo0UWEAQ28nPOJNia0WYBJ/aFwCVIL8vmESw1D5k=",
+        "lastModified": 1795594603,
+        "narHash": "sha256-mm1x4AIV6FX7lg2YhfjQtGp6UlMKO8AnuYKMlVPIX1Q=",
         "owner": "phip1611",
         "repo": "img-to-webp-spring-service",
-        "rev": "d66afbe272ff88291bbc72b0de1019475bbc865c",
+        "rev": "2efbd2fe56d6032153b1d7a375ffa5de4ecd235a",
         "type": "github"
       },
       "original": {
@@ -86,11 +86,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1778165757,
-        "narHash": "sha256-JPycWyoy2zfX/2sgGh+Z0Dhbu4xK+wS79lWWpZfiFQs=",
+        "lastModified": 1790833529,
+        "narHash": "sha256-vbKWO6GGAF1L4yN2NDGoWI36AT0gLHdhgyLNBXoFQhE=",
         "owner": "cobaltcore-dev",
         "repo": "memtouch",
-        "rev": "df3a8bc1378621c0bdfb0b7ddd0b23d6578e066b",
+        "rev": "4e07c6bb6871bd942c42a9bfcdc1fdd08258f9fa",
         "type": "github"
       },
       "original": {
@@ -101,12 +101,17 @@
       }
     },
     "nixos-hardware": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
       "locked": {
-        "lastModified": 1779258371,
-        "narHash": "sha256-j1iZsLy6oFApqR1oiDmHhvkwxXqcNi0aoSJj643LuwU=",
+        "lastModified": 1795958226,
+        "narHash": "sha256-cwreYPsXjb0jPbE1BJAugOc+xXi4UfH6U3WLJJ3NBdU=",
         "owner": "NixOS",
         "repo": "nixos-hardware",
-        "rev": "c97bc4d15bd3473dd095e8e8ba57330ab1943a77",
+        "rev": "ea392e95934155edf72f1caece1d6ba4d05cbcbb",
         "type": "github"
       },
       "original": {
@@ -117,27 +122,27 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1779467186,
-        "narHash": "sha256-nOesoDCiXcUftqbRBMz9tt4blI5PvljMWbm3kuCA+0s=",
+        "lastModified": 1795925868,
+        "narHash": "sha256-goWatB2okBx/aT52TMG8Q/0k4Jjer+90eTsmaKylD9s=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "b77b3de8775677f84492abe84635f87b0e153f0f",
+        "rev": "113c61690ba6e41a3ad5d24e97c0e34f87667543",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
-        "ref": "nixos-25.11",
+        "ref": "nixos-26.11",
         "repo": "nixpkgs",
         "type": "github"
       }
     },
     "nixpkgs-unstable": {
       "locked": {
-        "lastModified": 1779694939,
-        "narHash": "sha256-Ly4j75O8ICaSQx3uxPnwk2x7PMF0XQvn5r0c3yBA7FI=",
+        "lastModified": 1795959198,
+        "narHash": "sha256-HunDlGCH5bjca3BHwRWYAEysLtHazGhqteeKXWH04Pk=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "f9d8b65950353691ab56561e7c73d2e1063d810b",
+        "rev": "d9479961b0aad699cf4ab2f6b5b4d8751dabeaea",
         "type": "github"
       },
       "original": {
@@ -167,11 +172,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1779275393,
-        "narHash": "sha256-jNGGTBkT/didxoqSTlOFJjen+6rPbtLySB/30AREvss=",
+        "lastModified": 1795623878,
+        "narHash": "sha256-K4PFy1Cn6dPjQ7HbqHtIsoBzMgTndXn+YTB2ad4Likc=",
         "owner": "phip1611",
         "repo": "slidev-slides",
-        "rev": "046c8c453f2b378e3ccd019e0ba9987aebf87e18",
+        "rev": "43176e93b184247928dfd747f45b37bed462de5c",
         "type": "github"
       },
       "original": {
@@ -187,11 +192,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1772436966,
-        "narHash": "sha256-yA0BdxwY/QKNcCkaWsrAUDBDu8Ys+FgAwdjQ8UMvBWs=",
+        "lastModified": 1793003693,
+        "narHash": "sha256-Rbwf7QYMQssLSNoWRa463BkgSwTFxnh98Te7R3ubCeo=",
         "owner": "phip1611",
         "repo": "wambo-web",
-        "rev": "20fa8559018e675328a3ba029db9bb0d6f850bb3",
+        "rev": "642cd0d4542d1fb2eabc39613914e1ae85dbc5e3",
         "type": "github"
       },
       "original": {
