@@ -80,7 +80,9 @@ Apply these rules strictly to commits you write for me and to my own
 commits. For commits by others, see [Reviews](#reviews).
 
 - Commit locally as needed. Push only when I ask, and only after every check
-  passed on every commit of the series.
+  passed on every commit of the series. When pushing, keep rebases and
+  content changes in separate force pushes, so GitHub's compare view shows
+  only the actual changes.
 - Never add AI attribution unless I explicitly ask: no `Co-Authored-By:
   Claude/Codex/...`, `Assisted-by: ...`, or "Generated with ..." lines in
   commits or PRs, even if a tool's default asks for them. Keep existing
