@@ -1,5 +1,6 @@
-# Shows whether the running NixOS system is up to date with its flake, via
-# `nixos-update-status` in the terminal.
+# Shows whether the running NixOS system is up to date with its flake: in
+# the terminal via `nixos-update-status` and in GNOME as a quick settings
+# indicator.
 #
 # The module embeds the flake's revision and NAR hash into each system
 # generation. With that, the CLI can tell whether a remote branch or a local
@@ -18,6 +19,7 @@ let
     # Ensure this runs with the system's Nix toolchain.
     nix = config.nix.package;
   };
+  gnomeEnabled = with config.services; displayManager.gdm.enable && desktopManager.gnome.enable;
 
   # Only plain values: referencing the flake's `outPath` would add the
   # whole flake source to the system closure.
@@ -48,7 +50,7 @@ let
 in
 {
   options.phip1611.nixos-update-status = {
-    enable = lib.mkEnableOption "the nixos-update-status CLI";
+    enable = lib.mkEnableOption "the nixos-update-status CLI and GNOME Shell extension";
     flake = lib.mkOption {
       type = lib.types.nullOr lib.types.raw;
       # Available when the flake passes its inputs as `specialArgs`, either
@@ -107,10 +109,32 @@ in
       default = true;
       description = "Skip automatic network checks on metered connections.";
     };
+    gnome = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = gnomeEnabled;
+        defaultText = lib.literalExpression "GDM and GNOME are enabled";
+        description = ''
+          Install the GNOME Shell extension. Enable it once with
+          `gnome-extensions enable ${pkg.gnomeExtension.extensionUuid}`.
+        '';
+      };
+      panelIcon = lib.mkOption {
+        type = lib.types.enum [
+          "always"
+          "attention"
+        ];
+        default = "always";
+        description = ''
+          Whether the top bar icon is always visible or only when something
+          needs attention, such as an available update.
+        '';
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ pkg ];
+    environment.systemPackages = [ pkg ] ++ lib.optional cfg.gnome.enable pkg.gnomeExtension;
 
     environment.etc."nixos-update-status/config.json".text = builtins.toJSON {
       inherit (cfg)
@@ -119,6 +143,7 @@ in
         refreshIntervalMinutes
         remoteFlake
         ;
+      inherit (cfg.gnome) panelIcon;
       localFlake = lib.mapNullable (path: {
         inherit path;
         inherit (cfg.localFlake) fetch;

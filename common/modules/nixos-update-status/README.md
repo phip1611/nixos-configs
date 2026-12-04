@@ -1,7 +1,7 @@
 # nixos-update-status
 
 Shows whether the running NixOS system is up to date with the flake it is
-built from.
+built from, as a GNOME quick settings indicator and as a CLI.
 
 It answers these questions:
 
@@ -31,6 +31,13 @@ it needs the flake as `self` or `inputs.self` in `specialArgs`, or via the
 `flake` option. As a consequence, each commit of the flake results in a new
 system generation, as with `system.configurationRevision`.
 
+The GNOME Shell extension is installed when GNOME is enabled. Enable it once
+per user:
+
+```shell
+$ gnome-extensions enable nixos-update-status@phip1611.dev
+```
+
 In a terminal, run `nixos-update-status`. See `--help` for all commands,
 such as `nixos-update-status diff` for the changes of the last update, or
 `nixos-update-status preview` to build the pending update and show its
@@ -43,7 +50,7 @@ ones, then major updates and downgrades of dependencies.
 Apart from preview builds, only `--refresh` accesses the network: it looks
 up the latest revision of the remote flake and runs `git fetch --all` in the
 local checkout (unless `localFlake.fetch = false`). With `--refresh=auto`,
-this happens at most every
+which the GNOME extension uses, this happens at most every
 `refreshIntervalMinutes` and, by default, only on unmetered connections.
 Everything else only reads local state. Results are cached in
 `~/.cache/nixos-update-status`.
