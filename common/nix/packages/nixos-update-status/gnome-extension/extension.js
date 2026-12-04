@@ -32,8 +32,11 @@ const ARROW = '→';
 const DOT = ' · ';
 
 const ICONS = {
+    update: 'folder-download-symbolic',
+    stale: 'document-edit-symbolic',
     reboot: 'system-reboot-symbolic',
     error: 'dialog-warning-symbolic',
+    web: 'web-browser-symbolic',
 };
 
 function ago(timestamp) {
@@ -51,6 +54,10 @@ function short(rev) {
     return rev ? rev.slice(0, 7) : '?';
 }
 
+function plural(n, word) {
+    return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
 function formatSize(bytes) {
     const sign = bytes < 0 ? '-' : '+';
     const abs = Math.abs(bytes);
@@ -59,6 +66,11 @@ function formatSize(bytes) {
             return `${sign}${(abs / factor).toFixed(1)} ${unit}`;
     }
     return `${sign}${(abs / 1024).toFixed(1)} KiB`;
+}
+
+function homeRelative(path) {
+    const home = GLib.get_home_dir();
+    return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 function copyToClipboard(text) {
@@ -91,6 +103,15 @@ function changeText(e) {
 function diffSummary(diff) {
     return `${diff.changed.length} changed, ${diff.added.length} added, ` +
         `${diff.removed.length} removed`;
+}
+
+function trackingText(ahead, behind, upstream) {
+    const parts = [];
+    if (ahead)
+        parts.push(`↑${ahead}`);
+    if (behind)
+        parts.push(`↓${behind}`);
+    return [...parts, upstream].join(' ');
 }
 
 // A menu row with a label on the left and a dimmed detail on the right.
@@ -212,6 +233,8 @@ class NixosToggle extends QuickMenuToggle {
                 {icon: ICONS.error, copy: error}));
         }
 
+        this._addRemote(status.remote);
+        this._addLocal(status.local);
         if (status.lastUpdate) {
             const u = status.lastUpdate;
             this._addChanges(
@@ -239,6 +262,113 @@ class NixosToggle extends QuickMenuToggle {
             parts.push(`NixOS ${system.nixosVersion}`);
         }
         return parts.join(DOT);
+    }
+
+    _section(title) {
+        const item = new PopupMenu.PopupSeparatorMenuItem(title);
+        item.label.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
+        this.menu.addMenuItem(item);
+    }
+
+    _addRemote(remote) {
+        if (!remote)
+            return;
+        this._section(remote.url);
+        const checked = `checked ${ago(remote.checkedAt)}`;
+        if (!remote.rev) {
+            this.menu.addMenuItem(new DetailItem('Not checked yet', checked));
+            return;
+        }
+        if (remote.state !== 'update-available') {
+            const text = {
+                'up-to-date': remote.relation === 'ahead'
+                    ? `System ${plural(remote.ahead, 'commit')} ahead`
+                    : 'Up to date',
+                'different': `Different revision ${short(remote.rev)}`,
+                'unknown': `Revision ${short(remote.rev)}`,
+            }[remote.state];
+            this.menu.addMenuItem(new DetailItem(text, checked,
+                {copy: remote.rev}));
+            return;
+        }
+        // What the update brings: input bumps, such as nixpkgs, matter
+        // more than the subjects of automated commits.
+        const title = remote.behind
+            ? plural(remote.behind, 'new commit')
+            : `Newer revision ${short(remote.rev)}`;
+        const sub = subMenu(title, checked, ICONS.update);
+        addInputs(sub.menu, remote.inputs ?? []);
+        for (const c of remote.commits ?? []) {
+            sub.menu.addMenuItem(new DetailItem(
+                `${short(c.rev)} ${c.subject}`, ago(c.date), {copy: c.rev}));
+        }
+        if (remote.compareUrl) {
+            sub.menu.addMenuItem(new DetailItem('Show changes on GitHub',
+                null, {
+                    icon: ICONS.web,
+                    activate: () => Gio.AppInfo.launch_default_for_uri(
+                        remote.compareUrl, null),
+                }));
+        }
+        this.menu.addMenuItem(sub);
+    }
+
+    _addLocal(local) {
+        if (!local)
+            return;
+        this._section(homeRelative(local.path));
+        if (!local.head) {
+            this.menu.addMenuItem(new DetailItem(local.error ?? 'No commits',
+                null, {icon: ICONS.error}));
+            return;
+        }
+
+        const current = local.branches.find(b => b.current);
+        let tracking = 'no upstream';
+        if (current?.upstreamGone)
+            tracking = 'upstream gone';
+        else if (local.upstream)
+            tracking = trackingText(local.ahead, local.behind, local.upstream);
+        const branches = subMenu(
+            `${local.branch ?? 'detached'} at ${short(local.head)}`, tracking);
+        for (const b of local.branches) {
+            let track = 'no upstream';
+            if (b.upstreamGone)
+                track = 'upstream gone';
+            else if (b.upstream)
+                track = trackingText(b.ahead, b.behind, b.upstream);
+            branches.menu.addMenuItem(new DetailItem(b.name, track,
+                {bold: b.current}));
+        }
+        const more = local.branchCount - local.branches.length;
+        branches.menu.addMenuItem(new DetailItem(
+            more > 0 ? `${more} more branches` : 'Last fetch',
+            more > 0 ? `last fetch ${ago(local.fetchedAt)}`
+                : ago(local.fetchedAt)));
+        this.menu.addMenuItem(branches);
+
+        // What separates the working tree from the running system.
+        const details = [];
+        if (local.modified)
+            details.push(plural(local.modified, 'modified file'));
+        const rel = local.systemRelation;
+        if (local.state === 'changes' && rel?.ahead)
+            details.push(plural(rel.ahead, 'new commit'));
+        if (local.state === 'behind' && rel?.behind)
+            details.push(`${plural(rel.behind, 'commit')} behind`);
+        const [text, icon] = {
+            applied: ['Applied to the system', null],
+            behind: ['Older than the system', null],
+            changes: ['Not applied', ICONS.stale],
+            unknown: ['Unknown if applied', null],
+        }[local.state ?? 'unknown'];
+        this.menu.addMenuItem(new DetailItem(text, details.join(', '),
+            {icon}));
+        if (local.untrackedNix) {
+            this.menu.addMenuItem(new DetailItem(
+                `${plural(local.untrackedNix, 'untracked .nix file')} ` +
+                'invisible to Nix', null, {icon: ICONS.error}));
+        }
     }
 
     // Package changes in an "old -> new" style, the most relevant first.
@@ -269,11 +399,25 @@ class NixosToggle extends QuickMenuToggle {
 
     _addActions(status, busy) {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const local = status?.local;
+        const cfg = status?.config;
 
         const refresh = this._addAction(
             busy.refresh ? 'Checking…' : 'Check for updates',
             () => this._actions.refresh());
         refresh.setSensitive(!busy.refresh);
+
+        // Rebuild from the local checkout only if it has something the
+        // system doesn't: an older checkout would downgrade the system.
+        if (cfg?.nixosConfiguration && (cfg.remoteFlake || cfg.localPath)) {
+            const useLocal = local?.state === 'changes' || !cfg.remoteFlake;
+            const flake = useLocal ? cfg.localPath : cfg.remoteFlake;
+            const cmd = `${cfg.rebuildCommand} ` +
+                `'${flake}#${cfg.nixosConfiguration}'`;
+            this._addAction(
+                `Copy rebuild command (${useLocal ? 'local' : 'remote'})`,
+                () => copyToClipboard(cmd));
+        }
     }
 
     _addAction(text, callback) {
