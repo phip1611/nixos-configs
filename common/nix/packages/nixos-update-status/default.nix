@@ -1,15 +1,21 @@
 {
+  callPackage,
   lib,
   makeWrapper,
   python3,
   runCommand,
   # runtime deps
+  git,
   nix,
+  openssh, # for git+ssh remotes
 }:
 
 let
   deps = [
+    git
+    (callPackage ../is-network-unmetered { })
     nix
+    openssh
   ];
 
   cli =
