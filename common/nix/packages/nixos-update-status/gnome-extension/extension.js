@@ -25,6 +25,8 @@ const CLI = '@cli@';
 // polling often is cheap: without network access, a run takes well below
 // one second.
 const POLL_INTERVAL_S = 5 * 60;
+// While a preview builds in its systemd unit, poll for its result.
+const PREVIEW_POLL_INTERVAL_S = 5;
 // Wait for the system switch to settle before reading the new state.
 const SWITCH_DEBOUNCE_MS = 2000;
 // Long lists don't fit into the menu. The CLI shows everything.
@@ -238,6 +240,7 @@ class NixosToggle extends QuickMenuToggle {
 
         this._addRemote(status.remote);
         this._addLocal(status.local);
+        this._addPreview(status, busy);
         if (status.lastUpdate) {
             const u = status.lastUpdate;
             this._addChanges(
@@ -374,6 +377,22 @@ class NixosToggle extends QuickMenuToggle {
         }
     }
 
+    _addPreview(status, busy) {
+        const p = status.preview;
+        if (status.previewRunning || busy.preview) {
+            this.menu.addMenuItem(new DetailItem('Building preview…',
+                'copy log path', {copy: status.previewLog}));
+            this._addAction('Cancel preview', () => this._actions.cancel());
+        } else if (p?.error) {
+            this.menu.addMenuItem(new DetailItem(
+                `Preview of ${p.source} update failed`, 'copy log path',
+                {icon: ICONS.error, copy: status.previewLog}));
+        } else if (p) {
+            this._addChanges(`Pending ${p.source} update`, ago(p.builtAt), p,
+                `nixos-update-status preview ${p.source}`);
+        }
+    }
+
     // Package changes in an "old -> new" style, the most relevant first.
     _addChanges(title, detail, changes, cliCommand) {
         const sub = subMenu(title, detail);
@@ -402,8 +421,21 @@ class NixosToggle extends QuickMenuToggle {
 
     _addActions(status, busy) {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const remote = status?.remote;
         const local = status?.local;
         const cfg = status?.config;
+        const idle = !busy.preview && !status?.previewRunning;
+
+        if (idle && cfg?.nixosConfiguration && !status.preview) {
+            if (remote?.state === 'update-available') {
+                this._addAction('Preview remote update',
+                    () => this._actions.preview('remote'));
+            }
+            if (local?.state === 'changes') {
+                this._addAction('Preview local changes',
+                    () => this._actions.preview('local'));
+            }
+        }
 
         const refresh = this._addAction(
             busy.refresh ? 'Checking…' : 'Check for updates',
@@ -472,9 +504,13 @@ export default class NixosUpdateStatusExtension extends Extension {
         this._status = null;
         this._statusJson = null;
         this._renderKey = null;
-        this._busy = {status: false, refresh: false};
+        this._busy = {status: false, refresh: false, preview: false};
         this._queued = null;
         this._notificationSource = null;
+        // `startedAt` of the preview result before the tracked build, or
+        // undefined if no build is tracked.
+        this._previewBaseline = undefined;
+        this._previewPollId = 0;
 
         const icon = name => Gio.FileIcon.new(
             this.dir.resolve_relative_path(`icons/${name}-symbolic.svg`));
@@ -484,6 +520,17 @@ export default class NixosUpdateStatusExtension extends Extension {
         };
         this._indicator = new NixosIndicator(this._icons, {
             refresh: () => this._runStatus('force'),
+            preview: source => {
+                this._previewBaseline = this._status?.preview?.startedAt ?? 0;
+                this._previewCommand(['preview', '--detach', source],
+                    'Starting the preview failed');
+            },
+            cancel: () => {
+                // No notification about the cancelled build.
+                this._previewBaseline = undefined;
+                this._previewCommand(['preview', '--cancel'],
+                    'Cancelling the preview failed');
+            },
         });
         Main.panel.statusArea.quickSettings.addExternalIndicator(
             this._indicator, 2);
@@ -523,10 +570,14 @@ export default class NixosUpdateStatusExtension extends Extension {
     }
 
     disable() {
-        // Pending callbacks check this and drop their results.
+        // Pending callbacks check this and drop their results. A running
+        // preview continues in its systemd unit.
         this._cancellable.cancel();
         this._cancellable = null;
         GLib.source_remove(this._pollId);
+        if (this._previewPollId)
+            GLib.source_remove(this._previewPollId);
+        this._previewPollId = 0;
         if (this._switchTimeoutId)
             GLib.source_remove(this._switchTimeoutId);
         this._switchTimeoutId = 0;
@@ -546,8 +597,8 @@ export default class NixosUpdateStatusExtension extends Extension {
     _render() {
         // Rebuilding the menu closes open submenus. Only do it when
         // something visible changed.
-        const {status, refresh} = this._busy;
-        const key = JSON.stringify([this._statusJson, refresh,
+        const {status, refresh, preview} = this._busy;
+        const key = JSON.stringify([this._statusJson, refresh, preview,
             !this._status && status]);
         if (key === this._renderKey)
             return;
@@ -622,6 +673,7 @@ export default class NixosUpdateStatusExtension extends Extension {
 
     _setStatus(status) {
         this._notifyOnSwitch(status);
+        this._trackPreview(status);
         const json = JSON.stringify({...status, generatedAt: null});
         if (json === this._statusJson)
             return;
@@ -688,4 +740,56 @@ export default class NixosUpdateStatusExtension extends Extension {
             status.system.rebootReasons));
     }
 
+    // Notifies when a preview build, which runs in its own systemd unit,
+    // finishes, and polls for that while it runs. This also covers builds
+    // started in a terminal, and ones that finished before the first poll.
+    _trackPreview(status) {
+        if (status.error)
+            return;
+        const running = !!status.previewRunning;
+        const startedAt = status.preview?.startedAt ?? 0;
+        if (running && this._previewBaseline === undefined)
+            this._previewBaseline = startedAt;
+        if (!running && this._previewBaseline !== undefined) {
+            const p = status.preview;
+            if (p && startedAt !== this._previewBaseline) {
+                if (p.error) {
+                    this._notify(`Preview of ${p.source} update failed`,
+                        p.error);
+                } else {
+                    this._notify(`Preview of ${p.source} update ready`,
+                        this._changesBody(p.diff, p.rebootReasons));
+                }
+            }
+            this._previewBaseline = undefined;
+        }
+        if (this._previewBaseline !== undefined && !this._previewPollId) {
+            this._previewPollId = GLib.timeout_add_seconds(
+                GLib.PRIORITY_DEFAULT, PREVIEW_POLL_INTERVAL_S, () => {
+                    this._runStatus('no');
+                    if (this._previewBaseline !== undefined)
+                        return GLib.SOURCE_CONTINUE;
+                    this._previewPollId = 0;
+                    return GLib.SOURCE_REMOVE;
+                });
+        }
+    }
+
+    async _previewCommand(args, failure) {
+        const cancellable = this._cancellable;
+        this._busy.preview = true;
+        this._render();
+        let error = null;
+        try {
+            error = (await this._spawn(args)).error ?? null;
+        } catch (e) {
+            error = e.message;
+        }
+        if (cancellable.is_cancelled())
+            return;
+        this._busy.preview = false;
+        if (error)
+            this._notify(failure, error);
+        this._runStatus('no');
+    }
 }

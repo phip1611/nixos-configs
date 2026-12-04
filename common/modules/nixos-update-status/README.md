@@ -45,6 +45,10 @@ changes before switching. Package changes are ordered by relevance: core
 packages (kernel, systemd, glibc, Nix, ...) first, then explicitly installed
 ones, then major updates and downgrades of dependencies.
 
+The GNOME extension runs previews in the transient systemd user unit
+`nixos-update-status-preview`, so they survive a locked screen. Follow the
+build with `tail -f ~/.cache/nixos-update-status/preview.log`.
+
 ## Network Access
 
 Apart from preview builds, only `--refresh` accesses the network: it looks
