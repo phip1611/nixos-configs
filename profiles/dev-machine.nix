@@ -41,6 +41,10 @@
         };
       };
       nix-binary-cache.enable = true;
+      nixos-update-status = {
+        enable = true;
+        remoteFlake = "github:phip1611/nixos-configs?ref=nixos-${config.system.nixos.release}";
+      };
       services = {
         flake-prefetch.enable = true;
         zsh-history-backup.enable = true;
