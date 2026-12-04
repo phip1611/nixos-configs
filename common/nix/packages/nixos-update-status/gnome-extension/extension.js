@@ -10,6 +10,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {
@@ -28,6 +29,8 @@ const POLL_INTERVAL_S = 5 * 60;
 const SWITCH_DEBOUNCE_MS = 2000;
 // Long lists don't fit into the menu. The CLI shows everything.
 const MAX_LIST_ITEMS = 40;
+// Package changes in notifications.
+const MAX_NOTIFICATION_ITEMS = 4;
 const ARROW = '→';
 const DOT = ' · ';
 
@@ -457,6 +460,13 @@ class NixosIndicator extends SystemIndicator {
 });
 
 export default class NixosUpdateStatusExtension extends Extension {
+    constructor(metadata) {
+        super(metadata);
+        // Kept across disable/enable, e.g., while the screen is locked, so
+        // that a switch during that time is still noticed.
+        this._lastSystemPath = null;
+    }
+
     enable() {
         this._cancellable = new Gio.Cancellable();
         this._status = null;
@@ -464,6 +474,7 @@ export default class NixosUpdateStatusExtension extends Extension {
         this._renderKey = null;
         this._busy = {status: false, refresh: false};
         this._queued = null;
+        this._notificationSource = null;
 
         const icon = name => Gio.FileIcon.new(
             this.dir.resolve_relative_path(`icons/${name}-symbolic.svg`));
@@ -523,6 +534,8 @@ export default class NixosUpdateStatusExtension extends Extension {
         this._switchMonitor.cancel();
         this._switchMonitor = null;
         Main.panel.statusArea.quickSettings.menu.disconnect(this._qsMenuId);
+        this._notificationSource?.destroy();
+        this._notificationSource = null;
         this._indicator.quickSettingsItems.forEach(item => item.destroy());
         this._indicator.destroy();
         this._indicator = null;
@@ -608,11 +621,71 @@ export default class NixosUpdateStatusExtension extends Extension {
     }
 
     _setStatus(status) {
+        this._notifyOnSwitch(status);
         const json = JSON.stringify({...status, generatedAt: null});
         if (json === this._statusJson)
             return;
         this._statusJson = json;
         this._status = status;
+    }
+
+    _notify(title, body) {
+        if (!this._notificationSource) {
+            this._notificationSource = new MessageTray.Source({
+                title: 'NixOS',
+                icon: this._icons.normal,
+            });
+            this._notificationSource.connect('destroy', () => {
+                this._notificationSource = null;
+            });
+            Main.messageTray.add(this._notificationSource);
+        }
+        this._notificationSource.addNotification(new MessageTray.Notification({
+            source: this._notificationSource,
+            title,
+            body,
+        }));
+    }
+
+    // Reboot needs first, then the most relevant package changes.
+    _changesBody(diff, rebootReasons = []) {
+        const lines = rebootReasons.map(r => r.old
+            ? `Reboot needed: ${r.component} ${r.old} ${ARROW} ${r.new}`
+            : `Reboot needed: ${r.component}`);
+        if (diff) {
+            for (const e of diffRows(diff).slice(0, MAX_NOTIFICATION_ITEMS))
+                lines.push(`${e.name} ${changeText(e)}`);
+            lines.push(diffSummary(diff));
+        }
+        return lines.join('\n') || null;
+    }
+
+    // After a switch or rollback, show what changed in an "old -> new"
+    // style.
+    async _notifyOnSwitch(status) {
+        const path = status?.system?.path;
+        if (!path)
+            return;
+        const previous = this._lastSystemPath;
+        this._lastSystemPath = path;
+        if (previous === null || previous === path)
+            return;
+        const cancellable = this._cancellable;
+        let diff = null;
+        try {
+            // The previous system, not the previous generation: they
+            // differ after a rollback.
+            diff = await this._spawn(['diff', previous, path]);
+        } catch {
+            // Notify without details.
+        }
+        if (cancellable.is_cancelled())
+            return;
+        const generation = status.system.generation;
+        this._notify(generation !== null
+            ? `Switched to generation ${generation}` : 'Switched system',
+        this._changesBody(diff?.error ? null : diff,
+            status.system.rebootReasons));
     }
 
 }
