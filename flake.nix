@@ -194,6 +194,7 @@
             bootitems = "${commonSrc.modules}/bootitems";
             network-boot = "${commonSrc.modules}/network-boot";
             nix-binary-cache = "${commonSrc.modules}/nix-binary-cache";
+            nixos-update-status = "${commonSrc.modules}/nixos-update-status";
             overlays = "${commonSrc.modules}/overlays";
             services = "${commonSrc.modules}/services";
             system = "${commonSrc.modules}/system";
