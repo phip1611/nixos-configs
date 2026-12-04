@@ -1,8 +1,8 @@
 """Show whether the running NixOS system is up to date with its flake.
 
-The running system is compared with a local checkout of the flake.
-Further, the package changes between system generations are shown in an
-"old -> new" style.
+The running system is compared with a remote flake (e.g. a branch on
+GitHub) and with a local checkout of the flake. Further, the package
+changes between system generations are shown in an "old -> new" style.
 
 This is the backend of the GNOME Shell extension of the same name, but it
 works standalone in a terminal as well. Network access only happens with
@@ -53,6 +53,8 @@ CORE_PACKAGES = {"dbus", "glibc", "gnome-shell", "linux", "linux-firmware",
 # Versions with a first component of at least this size are dates, such as
 # "20260107.1". A change of the year is not a major update.
 DATE_VERSION_MIN = 1000
+# A remote check older than this many refresh intervals is "unknown".
+STALE_CHECK_FACTOR = 3
 
 # Output name suffix of a store path, see `nix store diff-closures`.
 OUTPUT_SUFFIX = re.compile(r"-([a-z]+|lib32|lib64)$")
@@ -121,6 +123,7 @@ def load_config(path):
     cfg = read_json(path) or {}
     local = cfg.get("localFlake") or {}
     return {
+        "remoteFlake": cfg.get("remoteFlake"),
         "localPath": local.get("path"),
         "localFetch": local.get("fetch", True),
         "nixosConfiguration": cfg.get("nixosConfiguration")
@@ -595,7 +598,38 @@ def fetch_head_time(repo):
 
 
 # --------------------------------------------------------------------------
-# Local checkout
+# Remote and local flake
+
+
+def flake_metadata(url, refresh):
+    cmd = NIX + ["flake", "metadata", "--json", "--no-write-lock-file"]
+    if refresh:
+        cmd.append("--refresh")
+    return json.loads(run(cmd + [url], timeout=TIMEOUT_NETWORK))
+
+
+def locked_inputs(meta):
+    """Direct inputs of a flake from `nix flake metadata --json`."""
+    nodes = (meta.get("locks") or {}).get("nodes") or {}
+    root = nodes.get((meta.get("locks") or {}).get("root", "root")) or {}
+    inputs = {}
+    for name, key in (root.get("inputs") or {}).items():
+        # Lists are `follows` of other inputs.
+        if not isinstance(key, str):
+            continue
+        locked = (nodes.get(key) or {}).get("locked") or {}
+        inputs[name] = {k: locked.get(k)
+                        for k in ("rev", "lastModified", "narHash")}
+    return inputs
+
+
+def compare_url(flake_ref, old_rev, new_rev):
+    """Web URL that shows the commits between two revisions on GitHub."""
+    m = re.match(r"github:([^/?]+)/([^/?]+)", flake_ref or "")
+    if not m or not old_rev or not new_rev:
+        return None
+    return (f"https://github.com/{m.group(1)}/{m.group(2)}/compare/"
+            f"{old_rev}...{new_rev}")
 
 
 def network_allowed(cfg):
@@ -606,6 +640,79 @@ def network_allowed(cfg):
         return True
     except CmdError:
         return False
+
+
+def refresh_remote(cfg):
+    """Look up the latest revision of the remote flake (network access)."""
+    cache_file = cache_dir() / "remote.json"
+    cached = read_json(cache_file) or {}
+    if cached.get("url") != cfg["remoteFlake"]:
+        cached = {}
+    entry = dict(cached, url=cfg["remoteFlake"], checkedAt=int(time.time()))
+    try:
+        meta = flake_metadata(cfg["remoteFlake"], refresh=True)
+        locked = meta.get("locked", {})
+        entry.update({
+            "rev": locked.get("rev"),
+            "lastModified": locked.get("lastModified"),
+            "narHash": locked.get("narHash"),
+            "lockedUrl": meta.get("url"),
+            "inputs": locked_inputs(meta),
+            "error": None,
+        })
+    except (CmdError, ValueError) as e:
+        entry["error"] = str(e)
+    write_json_atomic(cache_file, entry)
+
+
+def remote_status(cfg, build_info, repo):
+    if not cfg["remoteFlake"]:
+        return None
+    cached = read_json(cache_dir() / "remote.json") or {}
+    if cached.get("url") != cfg["remoteFlake"]:
+        cached = {}
+    status = {
+        "url": cfg["remoteFlake"],
+        "checkedAt": cached.get("checkedAt"),
+        "rev": cached.get("rev"),
+        "lastModified": cached.get("lastModified"),
+        "lockedUrl": cached.get("lockedUrl"),
+        "error": cached.get("error"),
+        "state": "unknown",
+        "inputs": input_changes(build_info, cached)
+        if cached.get("inputs") else [],
+    }
+    sys_rev = system_rev(build_info)
+    if not status["rev"] or not sys_rev:
+        return status
+    status["compareUrl"] = compare_url(cfg["remoteFlake"], sys_rev,
+                                       status["rev"])
+    if cached.get("narHash") == build_info.get("narHash"):
+        # Same tree, e.g., built from a dirty tree that was committed and
+        # pushed afterwards, or after an amend that only changed the
+        # message.
+        status.update(state="up-to-date", relation="equal", ahead=0,
+                      behind=0, commits=[])
+        return status
+    try:
+        cmp = compare_revs(repo, sys_rev, status["rev"])
+    except CmdError as e:
+        cmp = {"relation": "unknown"}
+        status["error"] = status["error"] or str(e)
+    if cmp["relation"] == "unknown":
+        # Without git history, only the commit dates are comparable.
+        newer = (status["lastModified"] or 0) > \
+            (build_info.get("lastModified") or 0)
+        cmp["relation"] = "behind" if newer else "different"
+    status.update(cmp)
+    status["state"] = {
+        "equal": "up-to-date",
+        "ahead": "up-to-date",
+        "behind": "update-available",
+        "diverged": "update-available",
+        "different": "different",
+    }[cmp["relation"]]
+    return status
 
 
 def local_status(cfg, build_info):
@@ -708,18 +815,23 @@ def plural(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
-def summarize(status):
+def summarize(status, cfg):
     """The overall state and the reasons that need attention.
 
-    States in order of priority: "reboot", "stale", "unknown", and "ok".
-    The title names the state, the detail the main reason.
+    States in order of priority: "reboot", "update", "stale", "unknown",
+    and "ok". The title names the state, the detail the main reason.
     """
     items = []
-    local, system = status["local"], status["system"]
+    remote, local, system = (status["remote"], status["local"],
+                             status["system"])
     if system["rebootReasons"]:
         items.append(("reboot", "Reboot required", ", ".join(
             f"{r['component']} {r['old']} -> {r['new']}" if r["old"]
             else r["component"] for r in system["rebootReasons"])))
+    if remote and remote["state"] == "update-available":
+        n = remote.get("behind")
+        items.append(("update", "Update available",
+                      plural(n, "new commit") if n else "New revision"))
     if local and local.get("state") == "changes":
         parts = []
         if local["modified"]:
@@ -729,12 +841,19 @@ def summarize(status):
             parts.append(plural(rel["ahead"], "new commit"))
         items.append(("stale", "Local changes not applied",
                       ", ".join(parts) or "Different tree"))
-    errors = [local["error"]] if local and local.get("error") else []
+    errors = [x["error"] for x in (remote, local) if x and x.get("error")]
     if not system["buildInfo"]:
         errors.append("The running system has no build info. Is the NixOS "
                       "module enabled and does it get the flake?")
     if errors:
         items.append(("unknown", "Status incomplete", errors[0]))
+    elif remote:
+        max_age = STALE_CHECK_FACTOR * cfg["refreshIntervalMinutes"] * 60
+        if not remote["checkedAt"]:
+            items.append(("unknown", "Not checked yet", "Remote unknown"))
+        elif time.time() - remote["checkedAt"] > max_age:
+            items.append(("unknown", "Status outdated",
+                          f"Last check {ago(remote['checkedAt'])}"))
     state, title, detail = items[0] if items else ("ok", "Up to date", None)
     return {"state": state, "title": title, "detail": detail,
             "items": [f"{t}: {d}" for _, t, d in items], "errors": errors}
@@ -746,8 +865,9 @@ def refresh_file():
 
 def refresh_is_due(cfg):
     last = read_json(refresh_file()) or {}
-    # A changed configuration needs a new check.
-    if last.get("localPath") != cfg["localPath"]:
+    # A changed configuration, e.g., another remote, needs a new check.
+    if last.get("remoteFlake") != cfg["remoteFlake"] \
+            or last.get("localPath") != cfg["localPath"]:
         return True
     age = time.time() - (last.get("checkedAt") or 0)
     return age >= cfg["refreshIntervalMinutes"] * 60
@@ -757,21 +877,27 @@ def collect_status(cfg, refresh):
     if refresh == "force" or (refresh == "auto" and refresh_is_due(cfg)
                               and network_allowed(cfg)):
         refresh_local(cfg)
+        if cfg["remoteFlake"]:
+            refresh_remote(cfg)
         write_json_atomic(refresh_file(), {
             "checkedAt": int(time.time()),
+            "remoteFlake": cfg["remoteFlake"],
             "localPath": cfg["localPath"],
         })
     system = system_status()
     local = local_status(cfg, system["buildInfo"])
+    repo = cfg["localPath"] if local and not local.get("error") else None
+    remote = remote_status(cfg, system["buildInfo"], repo)
     status = {
         "schemaVersion": SCHEMA_VERSION,
         "generatedAt": int(time.time()),
         "config": cfg,
         "system": system,
+        "remote": remote,
         "local": local,
         "lastUpdate": last_update(system),
     }
-    status["summary"] = summarize(status)
+    status["summary"] = summarize(status, cfg)
     return status
 
 
@@ -878,6 +1004,26 @@ def print_status(status, show_all):
         print(f"  nixpkgs {short(nixpkgs.get('rev'))} from "
               f"{ago(nixpkgs['lastModified'])}")
 
+    remote = status["remote"]
+    if remote:
+        print(style(f"\nRemote {remote['url']}", 1))
+        print(f"  latest {short(remote['rev'])}, committed "
+              f"{ago(remote['lastModified'])}, checked "
+              f"{ago(remote['checkedAt'])}")
+        relation = remote.get("relation")
+        if relation in ("behind", "diverged"):
+            print(f"  system is {remote['behind']} commit(s) behind"
+                  + (f" and {remote['ahead']} ahead"
+                     if relation == "diverged" else ""))
+        elif relation == "ahead":
+            print(f"  system is {remote['ahead']} commit(s) ahead")
+        print_inputs(remote.get("inputs") or [])
+        for c in remote.get("commits") or []:
+            print(f"    {short(c['rev'])} {c['subject']} "
+                  f"({ago(c['date'])})")
+        if remote.get("compareUrl") and remote.get("commits"):
+            print(f"  {remote['compareUrl']}")
+
     local = status["local"]
     if local:
         print(style(f"\nLocal {local['path']}", 1))
@@ -924,7 +1070,7 @@ def main():
     p_status.add_argument(
         "--refresh", nargs="?", const="force", default="no",
         choices=["no", "auto", "force"],
-        help="fetch the git remotes of the local checkout; 'auto' only "
+        help="fetch the remote flake and local git remotes; 'auto' only "
         "does so when the last check is too old and the network is "
         "unmetered")
     p_status.add_argument("--all", action="store_true",
