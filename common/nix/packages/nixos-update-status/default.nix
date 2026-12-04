@@ -8,6 +8,7 @@
   git,
   nix,
   openssh, # for git+ssh remotes
+  systemd, # for detached preview builds
 }:
 
 let
@@ -16,6 +17,7 @@ let
     (callPackage ../is-network-unmetered { })
     nix
     openssh
+    systemd
   ];
 
   cli =
@@ -41,7 +43,8 @@ let
         chmod +x $out/bin/nixos-update-status
 
         wrapProgram $out/bin/nixos-update-status \
-          --prefix PATH : ${lib.makeBinPath deps}
+          --prefix PATH : ${lib.makeBinPath deps} \
+          --set NIXOS_UPDATE_STATUS_SELF $out/bin/nixos-update-status
       '';
 
 in

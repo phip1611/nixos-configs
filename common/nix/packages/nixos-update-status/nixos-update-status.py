@@ -35,6 +35,8 @@ PROFILES_DIR = Path(
     os.environ.get("NIXOS_UPDATE_STATUS_PROFILES", "/nix/var/nix/profiles")
 )
 CURRENT_SYSTEM = "/run/current-system"
+# The wrapper script of this program, set by the Nix package.
+SELF = os.environ.get("NIXOS_UPDATE_STATUS_SELF", sys.argv[0])
 BOOTED_SYSTEM = "/run/booted-system"
 NIX = ["nix", "--extra-experimental-features", "nix-command flakes"]
 
@@ -55,6 +57,7 @@ CORE_PACKAGES = {"dbus", "glibc", "gnome-shell", "linux", "linux-firmware",
 DATE_VERSION_MIN = 1000
 # A remote check older than this many refresh intervals is "unknown".
 STALE_CHECK_FACTOR = 3
+PREVIEW_UNIT = "nixos-update-status-preview.service"
 
 # Output name suffix of a store path, see `nix store diff-closures`.
 OUTPUT_SUFFIX = re.compile(r"-([a-z]+|lib32|lib64)$")
@@ -67,7 +70,7 @@ class CmdError(Exception):
     pass
 
 
-def run(cmd, *, cwd=None, timeout=TIMEOUT_LOCAL, env=None):
+def run(cmd, *, cwd=None, timeout=TIMEOUT_LOCAL, env=None, stderr=None):
     full_env = dict(os.environ)
     full_env.update(env or {})
     try:
@@ -77,7 +80,7 @@ def run(cmd, *, cwd=None, timeout=TIMEOUT_LOCAL, env=None):
             env=full_env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=stderr or subprocess.PIPE,
             text=True,
             timeout=timeout,
         )
@@ -87,7 +90,12 @@ def run(cmd, *, cwd=None, timeout=TIMEOUT_LOCAL, env=None):
         raise CmdError(f"{shlex.join(cmd)}: timed out after {timeout}s") \
             from e
     if proc.returncode != 0:
-        lines = (proc.stderr or "").strip().splitlines()
+        if stderr:
+            stderr.flush()
+            with open(stderr.name) as f:
+                lines = f.read().strip().splitlines()
+        else:
+            lines = (proc.stderr or "").strip().splitlines()
         # Nix prints the actual error, indented, after the trace.
         lines = [line.strip() for line in lines if line.strip()]
         errors = [line for line in lines if line.startswith("error: ")]
@@ -804,6 +812,116 @@ def refresh_local(cfg):
 
 
 # --------------------------------------------------------------------------
+# Preview of a pending update
+
+
+def preview_file():
+    return cache_dir() / "preview.json"
+
+
+def preview_log():
+    return cache_dir() / "preview.log"
+
+
+def build_preview(cfg, source):
+    """Build the system of the remote or local flake and diff it.
+
+    The result, or the error, is cached for `status`.
+    """
+    current = realpath_or_none(CURRENT_SYSTEM)
+    result = {"source": source, "basePath": current,
+              "startedAt": int(time.time())}
+    try:
+        result.update(build_preview_inner(cfg, source, current))
+    except CmdError as e:
+        result["error"] = str(e)
+    result["builtAt"] = int(time.time())
+    write_json_atomic(preview_file(), result)
+    if result.get("error"):
+        raise CmdError(result["error"])
+    return result
+
+
+def build_preview_inner(cfg, source, current):
+    if source == "remote":
+        remote = read_json(cache_dir() / "remote.json") or {}
+        flake = remote.get("lockedUrl")
+        rev, nar_hash = remote.get("rev"), remote.get("narHash")
+        if not flake:
+            raise CmdError("No remote revision known. Refresh first.")
+    else:
+        flake = cfg["localPath"]
+        if not flake:
+            raise CmdError("No local flake configured.")
+        rev, nar_hash = None, local_nar_hash(flake)
+    host = cfg["nixosConfiguration"]
+    attr = f'{flake}#nixosConfigurations."{host}".config.system.build.toplevel'
+    log = preview_log()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "w") as f:
+        f.write(f"$ nix build {attr}\n")
+        f.flush()
+        # The log is meant for `tail -f`. Output paths go to stdout.
+        out = run(NIX + ["build", "--no-link", "--print-out-paths",
+                         "--print-build-logs", "--no-write-lock-file", attr],
+                  timeout=None, env={"NO_COLOR": "1"}, stderr=f)
+        f.write(out)
+    new_path = out.strip().splitlines()[-1]
+    return {
+        "rev": rev,
+        "narHash": nar_hash,
+        "path": new_path,
+        "inputs": input_changes(read_build_info(current),
+                                read_build_info(new_path)),
+        "diff": diff_closures(current, new_path),
+        "rebootReasons": reboot_reasons(new_path, current),
+    }
+
+
+def start_preview(source, config):
+    """Run the preview as transient systemd user unit.
+
+    It outlives the caller, e.g., when the screen locks and GNOME disables
+    the extension, and `systemctl --user stop` cancels it cleanly.
+    """
+    if preview_running():
+        raise CmdError("A preview is already running")
+    cmd = ["systemd-run", "--user", "--collect", "--quiet",
+           f"--unit={PREVIEW_UNIT}",
+           "--description=nixos-update-status: build update preview"]
+    for var in ("XDG_CACHE_HOME", "NIXOS_UPDATE_STATUS_PROFILES"):
+        if var in os.environ:
+            cmd.append(f"--setenv={var}={os.environ[var]}")
+    run(cmd + [SELF, "--config", config, "preview", source])
+
+
+def preview_running():
+    try:
+        state = run(["systemctl", "--user", "show", "--property=ActiveState",
+                     "--value", PREVIEW_UNIT]).strip()
+    except CmdError:
+        return False
+    return state in ("active", "activating", "deactivating")
+
+
+def cached_preview(system, remote, local):
+    preview = read_json(preview_file())
+    if not preview or preview.get("basePath") != system["path"]:
+        return None
+    if preview.get("error"):
+        # Shown until the next preview, as there is nothing to compare.
+        return preview
+    if preview["source"] == "remote":
+        if remote and preview.get("rev") != remote.get("rev"):
+            return None
+    elif not local or local.get("state") != "changes" \
+            or preview.get("narHash") != local.get("narHash"):
+        # Applied, or edited since the preview.
+        return None
+    return preview
+
+
+# --------------------------------------------------------------------------
 # Summary
 
 
@@ -896,6 +1014,9 @@ def collect_status(cfg, refresh):
         "remote": remote,
         "local": local,
         "lastUpdate": last_update(system),
+        "preview": cached_preview(system, remote, local),
+        "previewRunning": preview_running(),
+        "previewLog": str(preview_log()),
     }
     status["summary"] = summarize(status, cfg)
     return status
@@ -1045,6 +1166,19 @@ def print_status(status, show_all):
                       f"({ago(b['date'])})")
             print(f"  last fetch {ago(local['fetchedAt'])}")
 
+    if status["previewRunning"]:
+        print(style("\nPreview build running", 1)
+              + f", see {status['previewLog']}")
+    preview = status["preview"]
+    if preview and preview.get("error"):
+        print(style(f"\nPreview of the {preview['source']} update failed: "
+                    f"{preview['error']}", 31))
+    elif preview:
+        print(style(f"\nPreview of the {preview['source']} update "
+                    f"({ago(preview['builtAt'])})", 1))
+        print_inputs(preview["inputs"])
+        print_diff(preview["diff"], limit)
+
     update = status["lastUpdate"]
     if update:
         print(style(f"\nGeneration {update['toGeneration']}, from "
@@ -1075,6 +1209,15 @@ def main():
         "unmetered")
     p_status.add_argument("--all", action="store_true",
                           help="show all package changes")
+    p_preview = sub.add_parser(
+        "preview", help="build the updated system and show its changes")
+    p_preview.add_argument("source", nargs="?", default="remote",
+                           choices=["remote", "local"])
+    p_preview.add_argument("--detach", action="store_true",
+                           help="build in a transient systemd user unit")
+    p_preview.add_argument("--cancel", action="store_true",
+                           help="stop a detached preview build")
+    p_preview.add_argument("--all", action="store_true")
     p_diff = sub.add_parser("diff", help="show changes between two "
                             "systems (default: last update)")
     p_diff.add_argument("old", nargs="?")
@@ -1104,6 +1247,18 @@ def main():
 def run_command(args, cfg):
     """Runs the command and returns its result for `--json`."""
     show_all = getattr(args, "all", False)
+    if args.command == "preview":
+        if args.cancel:
+            run(["systemctl", "--user", "stop", PREVIEW_UNIT])
+            return {}
+        if args.detach:
+            start_preview(args.source, args.config)
+            return {}
+        result = build_preview(cfg, args.source)
+        if not args.json:
+            print_inputs(result["inputs"])
+            print_diff(result["diff"])
+        return result
     if args.command == "diff":
         old = args.old
         if old is None:
