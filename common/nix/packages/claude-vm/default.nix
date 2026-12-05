@@ -1,4 +1,5 @@
 # claude-vm: runs Claude Code in an isolated Cloud Hypervisor microVM.
+# See REQUIREMENTS.md and SECURITY.md.
 {
   cloud-hypervisor,
   lib,
