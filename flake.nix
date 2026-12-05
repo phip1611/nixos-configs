@@ -192,6 +192,7 @@
 
           nixosModules = {
             bootitems = "${commonSrc.modules}/bootitems";
+            claude-vm = "${commonSrc.modules}/claude-vm";
             network-boot = "${commonSrc.modules}/network-boot";
             nix-binary-cache = "${commonSrc.modules}/nix-binary-cache";
             overlays = "${commonSrc.modules}/overlays";

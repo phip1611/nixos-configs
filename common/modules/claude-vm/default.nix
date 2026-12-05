@@ -1,0 +1,94 @@
+# claude-vm: runs Claude Code in an isolated Cloud Hypervisor microVM. See
+# common/nix/packages/claude-vm/README.md.
+#
+# Installs `claude-vm` with default directories, and the nix-daemon proxy
+# that lets VMs build as an untrusted user.
+
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+
+let
+  cfg = config.phip1611.common.claude-vm;
+  # Get package from overlay.
+  pkg = pkgs.phip1611.packages.claude-vm;
+
+  # Must match `NIX_DAEMON_SOCKET` in the package.
+  nixDaemonSocket = "/run/claude-vm/nix-daemon.socket";
+
+  # Adds the default directories that exist for the current user.
+  wrapper = pkgs.writeShellApplication {
+    name = "claude-vm";
+    text = ''
+      args=()
+      for dir in ${lib.escapeShellArgs cfg.readOnlyDirs}; do
+        if [ -d "$HOME/$dir" ]; then
+          args+=(--dir-ro "$HOME/$dir")
+        fi
+      done
+      for dir in ${lib.escapeShellArgs cfg.readWriteDirs}; do
+        if [ -d "$HOME/$dir" ]; then
+          args+=(--dir-rw "$HOME/$dir")
+        fi
+      done
+      exec ${lib.getExe pkg} "''${args[@]}" "$@"
+    '';
+  };
+in
+{
+  options.phip1611.common.claude-vm = {
+    enable = lib.mkEnableOption "claude-vm: Claude Code in an isolated Cloud Hypervisor microVM";
+    readOnlyDirs = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      description = ''
+        Directories relative to the user's home that every VM gets
+        read-only, if they exist.
+      '';
+      default = [
+        "dev"
+        "Downloads"
+      ];
+    };
+    readWriteDirs = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      description = ''
+        Directories relative to the user's home that every VM gets
+        read-write, if they exist.
+      '';
+      default = [ ];
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    phip1611.packages-overlay.enable = true;
+
+    environment.systemPackages = [ wrapper ];
+
+    # VMs talk to the host's nix-daemon through this proxy. It connects as a
+    # dynamic user, which is not in `trusted-users`. A trusted user could,
+    # e.g., import unsigned store paths, and thereby change what the host
+    # runs.
+    systemd.sockets.claude-vm-nix-daemon = {
+      description = "nix-daemon proxy for claude-vm";
+      wantedBy = [ "sockets.target" ];
+      socketConfig = {
+        ListenStream = nixDaemonSocket;
+        # Like the nix-daemon socket itself.
+        SocketMode = "0666";
+      };
+    };
+    systemd.services.claude-vm-nix-daemon = {
+      description = "nix-daemon proxy for claude-vm";
+      requires = [ "nix-daemon.socket" ];
+      after = [ "nix-daemon.socket" ];
+      serviceConfig = {
+        ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd /nix/var/nix/daemon-socket/socket";
+        DynamicUser = true;
+        PrivateNetwork = true;
+      };
+    };
+  };
+}
