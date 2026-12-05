@@ -1,0 +1,253 @@
+//! Runs the VM: one virtiofsd per share, passt for the network, Cloud
+//! Hypervisor, and the host services for the guest (ssh-agent, nix-daemon).
+
+use crate::{agent, journal, ports, vsock};
+use anyhow::{Context, Result, bail};
+use std::fs::{self, File};
+use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::UnixListener;
+use tokio::process::{Child, Command};
+
+/// The lowest priority, for this process and its children.
+const NICE: libc::c_int = 19;
+/// The ID that unmapped users and groups get in a user namespace, see
+/// `/proc/sys/kernel/overflowuid`.
+const OVERFLOW_ID: u32 = 65534;
+/// Prefer VMs when the host runs out of memory.
+const OOM_SCORE_ADJ: &str = "1000";
+/// Set in the environment once this process runs in its scope.
+const SCOPE_ENV: &str = "CLAUDE_VM_SCOPE";
+
+/// Moves this process into its own systemd scope with idle CPU and IO
+/// priority, by running itself again via `systemd-run`. With
+/// cgroup v2, `nice` alone only counts within the same cgroup. Returns only
+/// within the scope.
+pub fn enter_scope(name: &str) -> Result<()> {
+    if std::env::var_os(SCOPE_ENV).is_some() {
+        fs::write("/proc/self/oom_score_adj", OOM_SCORE_ADJ)?;
+        return Ok(());
+    }
+    let err = std::process::Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--collect"])
+        // Otherwise, systemd-run expands `$VAR` in our arguments, e.g. in a
+        // prompt for Claude.
+        .arg("--expand-environment=no")
+        .arg(format!("--unit=claude-vm-{name}"))
+        .arg(format!("--nice={NICE}"))
+        .args(["-p", "CPUWeight=idle", "-p", "IOWeight=1", "--"])
+        .arg(std::env::current_exe()?)
+        .args(std::env::args_os().skip(1))
+        .env(SCOPE_ENV, "1")
+        .exec();
+    Err(err).context("cannot run systemd-run")
+}
+
+pub struct Plan {
+    pub name: String,
+    pub vsock: PathBuf,
+    pub log_dir: PathBuf,
+    pub filesystems: Vec<Filesystem>,
+    /// vhost-user socket of passt.
+    pub net_socket: PathBuf,
+    pub kernel: PathBuf,
+    pub initrd: PathBuf,
+    pub cmdline: String,
+    pub vcpus: u32,
+    pub memory_mib: u64,
+    pub uid: u32,
+    pub gid: u32,
+    pub ssh_auth_sock: Option<PathBuf>,
+    pub known_hosts: PathBuf,
+    pub nix_daemon_socket: Option<PathBuf>,
+    /// Write the guest's console to `log_dir`.
+    pub console_log: bool,
+}
+
+pub struct Filesystem {
+    pub tag: String,
+    pub dir: PathBuf,
+    pub socket: PathBuf,
+    pub readonly: bool,
+}
+
+/// A running VM. Its processes die with this process.
+pub struct Vm {
+    cloud_hypervisor: Child,
+    _helpers: Vec<Child>,
+}
+
+impl Vm {
+    /// Starts the host services for the guest, one virtiofsd per share,
+    /// passt, and then Cloud Hypervisor.
+    pub async fn start(plan: Plan) -> Result<Self> {
+        if let Some(upstream) = &plan.ssh_auth_sock {
+            serve_ssh_agent(&plan, upstream.clone())?;
+        }
+        if let Some(nix) = &plan.nix_daemon_socket {
+            std::os::unix::fs::symlink(nix, vsock::listener_path(&plan.vsock, ports::NIX_DAEMON))?;
+        }
+
+        let mut helpers = vec![spawn_passt(&plan)?];
+        for fs in &plan.filesystems {
+            helpers.push(spawn_virtiofsd(&plan, fs)?);
+        }
+        wait_for_socket(&plan.net_socket).await?;
+        for fs in &plan.filesystems {
+            wait_for_socket(&fs.socket).await?;
+        }
+        Ok(Self {
+            cloud_hypervisor: spawn_cloud_hypervisor(&plan)?,
+            _helpers: helpers,
+        })
+    }
+
+    /// Returns the exit status if the VM stopped.
+    pub fn try_wait(&mut self) -> Result<Option<ExitStatus>> {
+        Ok(self.cloud_hypervisor.try_wait()?)
+    }
+
+    /// Stops the VM. virtiofsd and passt exit with it.
+    pub async fn stop(mut self) {
+        let _ = self.cloud_hypervisor.kill().await;
+    }
+}
+
+/// Serves the guest's ssh-agent connections. Errors go to the journal.
+fn serve_ssh_agent(plan: &Plan, upstream: PathBuf) -> Result<()> {
+    let listener = UnixListener::bind(vsock::listener_path(&plan.vsock, ports::SSH_AGENT))?;
+    let (name, known_hosts) = (plan.name.clone(), Arc::new(plan.known_hosts.clone()));
+    let upstream = Arc::new(upstream);
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (name, upstream, known_hosts) =
+                (name.clone(), upstream.clone(), known_hosts.clone());
+            tokio::spawn(async move {
+                if let Err(e) = agent::handle(name.clone(), stream, &upstream, &known_hosts).await {
+                    journal::log(&name, &format!("ssh-agent: {e:#}"));
+                }
+            });
+        }
+    });
+    Ok(())
+}
+
+/// The guest's DNS server. passt forwards it to the host's resolver, which
+/// also knows tailnet names (MagicDNS). Link-local, so it can't collide with
+/// a real network.
+const GUEST_DNS: &str = "169.254.1.53";
+/// The host's resolver: systemd-resolved, see resolved.conf(5).
+const HOST_DNS: &str = "127.0.0.53";
+
+/// The VM's network: like the host's, but without access to the host's
+/// loopback services (`--no-map-gw`), except for DNS.
+fn spawn_passt(plan: &Plan) -> Result<Child> {
+    let mut cmd = Command::new("passt");
+    cmd.args(["--vhost-user", "--foreground", "--quiet", "--one-off"])
+        .arg("--no-map-gw")
+        .args([
+            "--dns",
+            GUEST_DNS,
+            "--dns-forward",
+            GUEST_DNS,
+            "--dns-host",
+            HOST_DNS,
+        ])
+        .arg("--socket")
+        .arg(&plan.net_socket);
+    spawn(cmd, &plan.log_dir.join("passt.log"))
+}
+
+/// Starts an unprivileged, sandboxed virtiofsd for one share.
+fn spawn_virtiofsd(plan: &Plan, fs: &Filesystem) -> Result<Child> {
+    let mut cmd = Command::new("virtiofsd");
+    cmd.arg("--shared-dir")
+        .arg(&fs.dir)
+        .arg("--socket-path")
+        .arg(&fs.socket)
+        // Unprivileged: only the user's own UID and GID exist in the
+        // sandbox. virtiofsd sees all other owners as nobody (overflow ID).
+        // Show them as root in the guest instead: almost all foreign files
+        // belong to root, e.g. everything in /nix/store, and tools like ssh
+        // reject config files owned by nobody.
+        .args(["--sandbox", "namespace"])
+        .arg(format!("--uid-map=:{0}:{0}:1:", plan.uid))
+        .arg(format!("--gid-map=:{0}:{0}:1:", plan.gid))
+        .arg(format!("--translate-uid=host:{OVERFLOW_ID}:0:1"))
+        .arg(format!("--translate-gid=host:{OVERFLOW_ID}:0:1"))
+        .args(["--cache", "auto", "--log-level", "error"]);
+    if fs.readonly {
+        cmd.arg("--readonly");
+    }
+    spawn(cmd, &plan.log_dir.join(format!("virtiofsd-{}.log", fs.tag)))
+}
+
+/// Starts Cloud Hypervisor: direct kernel boot, with all devices.
+fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
+    let mut cmd = Command::new("cloud-hypervisor");
+    cmd.arg("--kernel")
+        .arg(&plan.kernel)
+        .arg("--initramfs")
+        .arg(&plan.initrd)
+        .args(["--cmdline", &plan.cmdline])
+        .args(["--cpus", &format!("boot={}", plan.vcpus)])
+        // Shared memory is required by virtiofs. Pages are only allocated
+        // when the guest uses them.
+        .args(["--memory", &format!("size={}M,shared=on", plan.memory_mib)])
+        // Free page reporting gives memory that the guest freed back to the
+        // host.
+        .args(["--balloon", "size=0,free_page_reporting=on"])
+        .args(["--serial", "off"])
+        .arg("--console")
+        .arg(match plan.console_log {
+            true => format!("file={}", plan.log_dir.join("console.log").display()),
+            false => "off".into(),
+        })
+        .arg("--net")
+        .arg(format!(
+            "vhost_user=true,socket={},vhost_mode=client",
+            plan.net_socket.display()
+        ))
+        .arg("--vsock")
+        .arg(format!("cid=3,socket={}", plan.vsock.display()))
+        .arg("--fs");
+    for fs in &plan.filesystems {
+        cmd.arg(format!("tag={},socket={}", fs.tag, fs.socket.display()));
+    }
+    spawn(cmd, &plan.log_dir.join("cloud-hypervisor.log"))
+}
+
+/// Spawns a child that dies with this process.
+fn spawn(mut cmd: Command, log: &Path) -> Result<Child> {
+    let log = File::create(log)?;
+    cmd.stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .kill_on_drop(true);
+    // SAFETY: prctl() is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let program = cmd.as_std().get_program().to_owned();
+    cmd.spawn()
+        .with_context(|| format!("cannot start {}", program.to_string_lossy()))
+}
+
+/// Waits until a helper created its socket.
+async fn wait_for_socket(path: &Path) -> Result<()> {
+    for _ in 0..2500 {
+        if path.exists() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    bail!("timeout waiting for {}", path.display())
+}

@@ -1,0 +1,89 @@
+//! The startup line on the terminal: a spinner while the VM boots, then a
+//! short summary.
+
+use std::io::{IsTerminal, Write};
+use std::time::Instant;
+
+const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const FRAME_MILLIS: u128 = 80;
+const BOLD: &str = "1";
+const DIM: &str = "2";
+const GREEN: &str = "32";
+const CYAN: &str = "36";
+
+pub struct Banner {
+    start: Instant,
+    details: String,
+    enabled: bool,
+    color: bool,
+}
+
+impl Banner {
+    /// Only shown if stderr is a terminal. Honors `NO_COLOR`.
+    pub fn new(start: Instant, details: String) -> Self {
+        let enabled = std::io::stderr().is_terminal();
+        Self {
+            start,
+            details,
+            enabled,
+            color: enabled && std::env::var_os("NO_COLOR").is_none(),
+        }
+    }
+
+    /// Shows the spinner frame for the elapsed time.
+    pub fn tick(&self) {
+        let elapsed = self.start.elapsed();
+        let frame = FRAMES[(elapsed.as_millis() / FRAME_MILLIS) as usize % FRAMES.len()];
+        let status = format!("booting · {} · {:.1}s", self.details, elapsed.as_secs_f32());
+        self.show(
+            &format!(
+                "{} {}  {}",
+                self.paint(CYAN, frame),
+                self.paint(BOLD, "claude-vm"),
+                self.paint(DIM, &status)
+            ),
+            false,
+        );
+    }
+
+    /// Replaces the spinner with a summary line that stays.
+    pub fn ready(&self, writable: &str) {
+        let status = format!(
+            "ready in {:.1}s · {} · writable: {writable}",
+            self.start.elapsed().as_secs_f32(),
+            self.details
+        );
+        self.show(
+            &format!(
+                "{} {}  {}",
+                self.paint(GREEN, "✔"),
+                self.paint(BOLD, "claude-vm"),
+                self.paint(DIM, &status)
+            ),
+            true,
+        );
+    }
+
+    /// Removes the line, e.g. before an error message.
+    pub fn clear(&self) {
+        self.show("", false);
+    }
+
+    fn paint(&self, code: &str, text: &str) -> String {
+        if self.color {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_owned()
+        }
+    }
+
+    /// Overwrites the current terminal line.
+    fn show(&self, line: &str, newline: bool) {
+        if !self.enabled {
+            return;
+        }
+        let mut stderr = std::io::stderr().lock();
+        let _ = write!(stderr, "\r\x1b[2K{line}{}", if newline { "\n" } else { "" });
+        let _ = stderr.flush();
+    }
+}
