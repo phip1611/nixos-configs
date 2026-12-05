@@ -16,3 +16,16 @@ echo "$CVM_USER:*:1::::::" >>/etc/shadow
 
 # The home directory, on the guest's tmpfs.
 install -d -m 0700 -o "$CVM_UID" -g "$CVM_GID" "$CVM_HOME"
+
+as_user() {
+  setpriv --reuid="$CVM_UID" --regid="$CVM_GID" --clear-groups "$@"
+}
+
+# Shared directories, parents first. Mount points inside a share must be
+# created as the user, as the host only allows the user's own UID there.
+while IFS=$'\t' read -r tag mode path; do
+  if [ ! -d "$path" ]; then
+    as_user mkdir -p "$path" 2>/dev/null || mkdir -p "$path"
+  fi
+  mount -t virtiofs -o "$mode" "$tag" "$path"
+done <"$config/mounts"

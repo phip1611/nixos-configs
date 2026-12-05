@@ -1,6 +1,7 @@
 //! The per-VM "config" share: everything the guest needs to know about the
 //! session. Read at boot by `guest-setup.sh`.
 
+use crate::shares::Share;
 use anyhow::{Context, Result, bail};
 use std::fmt::Write as _;
 use std::fs;
@@ -15,8 +16,9 @@ pub struct User {
     pub home: PathBuf,
 }
 
-/// Writes the config share to `dir`.
-pub fn write(dir: &Path, user: &User, ssh_key: &Path) -> Result<()> {
+/// Writes the config share to `dir` and returns the virtiofs tag of each
+/// share.
+pub fn write(dir: &Path, user: &User, shares: &[Share], ssh_key: &Path) -> Result<Vec<String>> {
     fs::DirBuilder::new().mode(0o700).create(dir)?;
     let home = &user.home;
 
@@ -32,6 +34,20 @@ pub fn write(dir: &Path, user: &User, ssh_key: &Path) -> Result<()> {
     }
     fs::write(dir.join("session.env"), session_env)?;
 
+    let mut mounts = String::new();
+    let mut tags = Vec::new();
+    for (i, share) in shares.iter().enumerate() {
+        let tag = format!("s{i}");
+        let guest = path_str(&share.guest)?;
+        if guest.contains(['\t', '\n']) {
+            bail!("cannot share {guest}: tabs and newlines are not supported");
+        }
+        let mode = if share.writable { "rw" } else { "ro" };
+        writeln!(mounts, "{tag}\t{mode}\t{guest}")?;
+        tags.push(tag);
+    }
+    fs::write(dir.join("mounts"), mounts)?;
+
     // Keys for the connection from the host to the VM's sshd. The VM is
     // only reachable via its vsock, but verifying it costs nothing.
     keygen(ssh_key)?;
@@ -44,7 +60,7 @@ pub fn write(dir: &Path, user: &User, ssh_key: &Path) -> Result<()> {
         format!("{SSH_HOST_ALIAS} {host_pub}"),
     )?;
 
-    Ok(())
+    Ok(tags)
 }
 
 /// The host name of every VM in `known_hosts`.

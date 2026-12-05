@@ -1,6 +1,7 @@
 //! The `claude-vm` command.
 
 use crate::session::{self, User};
+use crate::shares::{self, Inputs, Share};
 use crate::vm::{Filesystem, Plan, Vm};
 use crate::{ports, vsock};
 use anyhow::{Context, Result, bail};
@@ -21,6 +22,8 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_NAME: usize = 24;
 
 /// Runs a shell, or ARGS as a command, in an isolated microVM.
+///
+/// The current directory is shared read-write.
 #[derive(Debug, Parser)]
 #[command(name = "claude-vm")]
 struct Cli {
@@ -37,6 +40,8 @@ struct Session {
     cli: Cli,
     user: User,
     run_dir: PathBuf,
+    cwd: PathBuf,
+    shares: Vec<Share>,
     start: Instant,
 }
 
@@ -50,14 +55,16 @@ pub fn main() -> Result<ExitCode> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(run(cli, name))
+    rt.block_on(run(cli, cwd, name))
 }
 
-/// Prepares the run dir, runs the VM, and cleans up in any case, also when a
-/// signal arrives.
-async fn run(cli: Cli, name: String) -> Result<ExitCode> {
+/// Plans the shares and the run dir, runs the VM, and cleans up in any
+/// case, also when a signal arrives.
+async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let start = Instant::now();
     let user = current_user()?;
+
+    let shares = shares::plan(&Inputs { cwd: &cwd })?;
 
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     let run_dir = Path::new(&runtime_dir).join("claude-vm").join(&name);
@@ -69,6 +76,8 @@ async fn run(cli: Cli, name: String) -> Result<ExitCode> {
         cli,
         user,
         run_dir,
+        cwd,
+        shares,
         start,
     };
     // Ctrl-C while booting, closing the terminal, or SIGTERM stop the VM:
@@ -98,12 +107,12 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     let run_dir = &s.run_dir;
     let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
-    session::write(&config_dir, &s.user, &ssh_key)?;
+    let tags = session::write(&config_dir, &s.user, &s.shares, &ssh_key)?;
 
     let guest =
         PathBuf::from(std::env::var_os("CLAUDE_VM_GUEST").context("CLAUDE_VM_GUEST is not set")?);
     let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
-    let filesystems = vec![
+    let mut filesystems = vec![
         Filesystem {
             tag: "nix-store".into(),
             dir: "/nix/store".into(),
@@ -117,6 +126,14 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
             readonly: true,
         },
     ];
+    for (share, tag) in s.shares.iter().zip(tags) {
+        filesystems.push(Filesystem {
+            socket: run_dir.join(format!("fs-{tag}.sock")),
+            tag,
+            dir: share.host.clone(),
+            readonly: !share.writable,
+        });
+    }
     let vsock_path = run_dir.join("vsock.sock");
     let plan = Plan {
         vsock: vsock_path.clone(),
@@ -178,8 +195,8 @@ fn log_tails(run_dir: &Path) -> String {
     out
 }
 
-/// Runs a shell or a command in the guest via SSH over vsock. Returns its
-/// exit code.
+/// Runs a shell or a command in the guest via SSH over vsock, in the
+/// current directory. Returns its exit code.
 async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode> {
     let exe = std::env::current_exe()?;
     let proxy = format!(
@@ -189,7 +206,7 @@ async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode>
         ports::SSH
     );
     let cli = &s.cli;
-    let mut remote = String::from("exec");
+    let mut remote = format!("cd -- {} && exec", quote(s.cwd.as_os_str())?);
     if cli.args.is_empty() {
         remote.push_str(r#" "$SHELL" -l"#);
     }

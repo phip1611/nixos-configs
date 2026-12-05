@@ -2,13 +2,14 @@
 //!
 //! On the host, `claude-vm`:
 //!
-//! 1. writes the guest's per-VM config (`session`),
+//! 1. plans the shares (`shares`) and writes the guest's per-VM config
+//!    (`session`),
 //! 2. starts one virtiofsd per share and Cloud Hypervisor (`vm`), and
 //! 3. runs a shell or a command in the guest via SSH over vsock (`host`,
 //!    `vsock`).
 //!
 //! The guest is a NixOS system (`guest.nix`). At boot, `guest-setup.sh`
-//! reads the per-VM config and sets up the user.
+//! reads the per-VM config and sets up the user and the mounts.
 //!
 //! The binary also serves as its own SSH `ProxyCommand`
 //! (`__vsock-connect`).
@@ -16,6 +17,7 @@
 mod host;
 mod ports;
 mod session;
+mod shares;
 mod vm;
 mod vsock;
 
