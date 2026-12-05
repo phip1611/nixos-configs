@@ -5,7 +5,7 @@ use crate::shares::Share;
 use anyhow::{Context, Result, bail};
 use std::fmt::Write as _;
 use std::fs;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -125,7 +125,9 @@ pub fn write(
         fs::write(dir.join("nix-daemon"), "")?;
     }
     // Environment for the user's sessions, sourced by `/etc/profile`.
+    let gh_token = home.join(".config/claude-vm/gh-token");
     let profile = [
+        ("GH_TOKEN", fs::read_to_string(&gh_token).ok()),
         ("NIX_PATH", std::env::var("NIX_PATH").ok()),
         ("TZ", timezone()),
     ];
@@ -135,7 +137,10 @@ pub fn write(
             writeln!(profile_env, "export {key}={}", shell_quote(value.trim()))?;
         }
     }
-    fs::write(dir.join("profile.env"), profile_env)?;
+    let profile_path = dir.join("profile.env");
+    fs::write(&profile_path, profile_env)?;
+    // It may contain the GitHub token.
+    fs::set_permissions(&profile_path, fs::Permissions::from_mode(0o600))?;
     Ok(tags)
 }
 
