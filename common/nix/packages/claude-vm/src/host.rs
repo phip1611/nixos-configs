@@ -64,7 +64,20 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let start = Instant::now();
     let user = current_user()?;
 
-    let shares = shares::plan(&Inputs { cwd: &cwd })?;
+    let data_dir = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user.home.join(".local/share"));
+    let state_home = data_dir.join("claude-vm/home");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state_home)?;
+
+    let shares = shares::plan(&Inputs {
+        home: &user.home,
+        state_home: &state_home,
+        cwd: &cwd,
+    })?;
 
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     let run_dir = Path::new(&runtime_dir).join("claude-vm").join(&name);

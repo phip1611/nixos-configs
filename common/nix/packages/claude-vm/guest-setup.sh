@@ -14,9 +14,6 @@ getent group "$CVM_GID" >/dev/null || echo "cvm:x:$CVM_GID:" >>/etc/group
 echo "$CVM_USER:x:$CVM_UID:$CVM_GID::$CVM_HOME:/run/current-system/sw/bin/zsh" >>/etc/passwd
 echo "$CVM_USER:*:1::::::" >>/etc/shadow
 
-# The home directory, on the guest's tmpfs.
-install -d -m 0700 -o "$CVM_UID" -g "$CVM_GID" "$CVM_HOME"
-
 as_user() {
   setpriv --reuid="$CVM_UID" --regid="$CVM_GID" --clear-groups "$@"
 }
