@@ -52,6 +52,9 @@
   `--locked`, never update lockfiles unless asked).
 - Leave no traces on my machine outside scratch/temp dirs. Ask before
   deleting state, and do not touch a setup I am actively working with.
+- Ask before accessing any host via SSH (`ssh`, `scp`, `rsync`,
+  `nixos-rebuild --target-host`, ...), even for read-only commands. Approval
+  for one host or task does not carry over to another.
 - On remote hosts: plan first and touch the host last, only write to the
   paths I allow, show each state-changing command verbatim and get approval,
   never put "claude" or similar in paths or process names, and clean up.
