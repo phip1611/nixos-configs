@@ -1,0 +1,6 @@
+[package]
+name = "claude-vm"
+version = "0.1.0"
+edition = "2024"
+description = "Run Claude Code in an isolated Cloud Hypervisor microVM"
+publish = false
