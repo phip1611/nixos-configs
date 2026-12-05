@@ -25,6 +25,8 @@ getent group "$CVM_GID" >/dev/null || echo "cvm:x:$CVM_GID:" >>/etc/group
 echo "$CVM_USER:x:$CVM_UID:$CVM_GID::$CVM_HOME:/run/current-system/sw/bin/zsh" >>/etc/passwd
 echo "$CVM_USER:*:1::::::" >>/etc/shadow
 
+install -d -m 0700 -o "$CVM_UID" -g "$CVM_GID" "/run/user/$CVM_UID"
+
 as_user() {
   setpriv --reuid="$CVM_UID" --regid="$CVM_GID" --clear-groups "$@"
 }
@@ -85,6 +87,10 @@ if [ -d /run/claude-vm/host-sessions ]; then
       done
   '
 fi
+
+# sshd starts before systemd-tmpfiles, so create its privilege separation
+# directory here.
+install -d -m 0555 /var/empty
 
 mkdir -p /etc/nix
 for file in nix.conf registry.json; do
