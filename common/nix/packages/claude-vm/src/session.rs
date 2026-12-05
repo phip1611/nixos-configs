@@ -24,6 +24,7 @@ pub fn write(
     hostname: &str,
     shares: &[Share],
     ssh_key: &Path,
+    nix_daemon: bool,
 ) -> Result<Vec<String>> {
     fs::DirBuilder::new().mode(0o700).create(dir)?;
     let home = &user.home;
@@ -101,6 +102,10 @@ pub fn write(
         }
     }
 
+    if nix_daemon {
+        // Tells the guest to forward its nix-daemon socket to the host.
+        fs::write(dir.join("nix-daemon"), "")?;
+    }
     // Environment for the user's sessions, sourced by `/etc/profile`.
     let profile = [("TZ", timezone())];
     let mut profile_env = String::new();
