@@ -1,0 +1,9 @@
+.nixos-update-status-detail {
+  color: rgba(255, 255, 255, 0.6);
+  font-feature-settings: "tnum";
+  padding-left: 12px;
+}
+
+.nixos-update-status-bold {
+  font-weight: bold;
+}

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<defs><mask id="cut"><rect width="16" height="16" fill="#fff"/><circle cx="13" cy="3" r="4" fill="#000"/></mask></defs>
+<g fill="#222222">
+<g mask="url(#cut)">
+<g transform="rotate(0 8 8)"><rect x="7.25" y="1" width="1.5" height="7" rx="0.75"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(45 8 4.6)"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(-45 8 4.6)"/></g>
+<g transform="rotate(60 8 8)"><rect x="7.25" y="1" width="1.5" height="7" rx="0.75"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(45 8 4.6)"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(-45 8 4.6)"/></g>
+<g transform="rotate(120 8 8)"><rect x="7.25" y="1" width="1.5" height="7" rx="0.75"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(45 8 4.6)"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(-45 8 4.6)"/></g>
+<g transform="rotate(180 8 8)"><rect x="7.25" y="1" width="1.5" height="7" rx="0.75"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(45 8 4.6)"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(-45 8 4.6)"/></g>
+<g transform="rotate(240 8 8)"><rect x="7.25" y="1" width="1.5" height="7" rx="0.75"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(45 8 4.6)"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(-45 8 4.6)"/></g>
+<g transform="rotate(300 8 8)"><rect x="7.25" y="1" width="1.5" height="7" rx="0.75"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(45 8 4.6)"/><rect x="7.25" y="2" width="1.5" height="3.2" rx="0.75" transform="rotate(-45 8 4.6)"/></g>
+</g>
+<circle cx="13" cy="3" r="2.75"/>
+</g></svg>
