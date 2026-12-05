@@ -9,12 +9,19 @@ use anyhow::{Context, Result, bail};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Path of the host socket for guest connections to `port`.
+pub fn listener_path(vsock: &Path, port: u32) -> PathBuf {
+    let mut path = vsock.as_os_str().to_owned();
+    path.push(format!("_{port}"));
+    path.into()
+}
 
 /// Connects to `port` in the guest.
 pub fn connect(vsock: &Path, port: u32) -> Result<UnixStream> {
