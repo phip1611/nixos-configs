@@ -84,12 +84,16 @@ in
     };
   };
 
-  # passt on the host provides the network, including DHCP.
+  # passt on the host provides the network, including DHCP and DNS with
+  # the host's search domains.
   networking.useNetworkd = true;
   networking.useDHCP = false;
   systemd.network.networks."10-passt" = {
     matchConfig.Type = "ether";
     networkConfig.DHCP = "yes";
+    # The host's search domains, e.g. for short tailnet names.
+    dhcpV4Config.UseDomains = true;
+    ipv6AcceptRAConfig.UseDomains = true;
   };
   # Nothing waits for the network. Claude only needs it once it runs.
   systemd.network.wait-online.enable = false;
