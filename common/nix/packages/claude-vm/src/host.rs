@@ -45,6 +45,8 @@ struct Cli {
 struct Session {
     cli: Cli,
     user: User,
+    /// For logs and the systemd scope.
+    name: String,
     run_dir: PathBuf,
     cwd: PathBuf,
     shares: Vec<Share>,
@@ -100,6 +102,7 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let session = Session {
         cli,
         user,
+        name,
         run_dir,
         cwd,
         shares,
@@ -162,6 +165,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     }
     let vsock_path = run_dir.join("vsock.sock");
     let plan = Plan {
+        name: s.name.clone(),
         vsock: vsock_path.clone(),
         log_dir: run_dir.clone(),
         filesystems,
@@ -174,6 +178,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         uid: s.user.uid,
         gid: s.user.gid,
         ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+        known_hosts: s.user.home.join(".ssh/known_hosts"),
         console_log: s.cli.debug,
     };
 
