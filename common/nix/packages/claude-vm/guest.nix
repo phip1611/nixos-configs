@@ -96,6 +96,9 @@ in
     fi
   '';
 
+  # VM-specific instructions for Claude Code, in addition to the user's.
+  environment.etc."claude-code/CLAUDE.md".source = ./guest-CLAUDE.md;
+
   systemd.services.claude-vm-setup = {
     description = "Set up the claude-vm session";
     wantedBy = [ "multi-user.target" ];
