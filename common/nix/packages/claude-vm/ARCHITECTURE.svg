@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="600" viewBox="0 0 1120 600" font-family="DejaVu Sans, Arial, sans-serif"><defs><marker id="a4a8a4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4a8a4a"/></marker><marker id="a444" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker><marker id="ab03030" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b03030"/></marker><marker id="a7a8ca5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7a8ca5"/></marker><marker id="ac48a2c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c48a2c"/></marker><marker id="a444444" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444444"/></marker><marker id="ad2691e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d2691e"/></marker><marker id="aa5917a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#a5917a"/></marker><marker id="a888888" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker><marker id="a3b6ea5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3b6ea5"/></marker><marker id="a7a5aa8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7a5aa8"/></marker></defs><rect width="1120" height="600" fill="#ffffff"/>
+<text x="560.0" y="34" font-size="20" text-anchor="middle" fill="#222" font-weight="bold">claude-vm: components</text>
+<rect x="20" y="55" width="600" height="525" rx="10" fill="#f3f6fa" stroke="#7a8ca5" stroke-width="1.2"/>
+<text x="36" y="80" font-size="15" text-anchor="start" fill="#33475f" font-weight="bold">Host</text>
+<rect x="250" y="92" width="250" height="405" rx="8" fill="#e8f0fb" stroke="#3b6ea5" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="375" y="112" font-size="13" text-anchor="middle" fill="#3b6ea5" font-weight="bold">claude-vm process</text>
+<text x="375" y="128" font-size="11" text-anchor="middle" fill="#555">systemd scope · idle CPU and IO</text>
+<rect x="640" y="55" width="460" height="525" rx="10" fill="#faf6f0" stroke="#a5917a" stroke-width="1.2"/>
+<text x="656" y="80" font-size="15" text-anchor="start" fill="#5f4a33" font-weight="bold">VM: disk-less NixOS guest</text>
+<rect x="520" y="92" width="100" height="482" rx="6" fill="#f3eefa" stroke="#7a5aa8" stroke-width="1.2"/>
+<text x="570" y="112" font-size="12" text-anchor="middle" fill="#7a5aa8" font-weight="bold">cloud-</text>
+<text x="570" y="127" font-size="12" text-anchor="middle" fill="#7a5aa8" font-weight="bold">hypervisor</text>
+<text x="570" y="142" font-size="11" text-anchor="middle" fill="#7a5aa8">(KVM)</text>
+<rect x="40" y="160" width="190" height="52" rx="7" fill="#ffffff" stroke="#888888" stroke-width="1.2"/>
+<text x="135.0" y="191.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">Terminal</text>
+<rect x="268" y="160" width="214" height="52" rx="7" fill="#f3eefa" stroke="#7a5aa8" stroke-width="1.2"/>
+<text x="375.0" y="183.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">ssh client</text>
+<text x="375.0" y="199.0" font-size="11" text-anchor="middle" fill="#555">per-VM keys</text>
+<rect x="660" y="160" width="190" height="52" rx="7" fill="#f3eefa" stroke="#7a5aa8" stroke-width="1.2"/>
+<text x="755.0" y="183.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">sshd</text>
+<text x="755.0" y="199.0" font-size="11" text-anchor="middle" fill="#555">vsock port 22</text>
+<line x1="230" y1="186" x2="266" y2="186" stroke="#7a5aa8" stroke-width="1.6" marker-start="url(#a7a5aa8)" marker-end="url(#a7a5aa8)"/>
+<line x1="482" y1="186" x2="658" y2="186" stroke="#7a5aa8" stroke-width="1.6" marker-start="url(#a7a5aa8)" marker-end="url(#a7a5aa8)"/>
+<text x="570" y="180" font-size="11" text-anchor="middle" fill="#7a5aa8" font-weight="bold">vsock</text>
+<rect x="40" y="232" width="190" height="52" rx="7" fill="#ffffff" stroke="#888888" stroke-width="1.2"/>
+<text x="135.0" y="255.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">Shared directories</text>
+<text x="135.0" y="271.0" font-size="11" text-anchor="middle" fill="#555">/nix/store, toolchains</text>
+<rect x="268" y="232" width="214" height="52" rx="7" fill="#eef7ee" stroke="#4a8a4a" stroke-width="1.2"/>
+<text x="375.0" y="255.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">virtiofsd × N</text>
+<text x="375.0" y="271.0" font-size="11" text-anchor="middle" fill="#555">one per share, sandboxed</text>
+<rect x="660" y="232" width="190" height="52" rx="7" fill="#eef7ee" stroke="#4a8a4a" stroke-width="1.2"/>
+<text x="755.0" y="255.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">mounts</text>
+<text x="755.0" y="271.0" font-size="11" text-anchor="middle" fill="#555">same paths as host</text>
+<line x1="230" y1="258" x2="266" y2="258" stroke="#4a8a4a" stroke-width="1.6" marker-start="url(#a4a8a4a)" marker-end="url(#a4a8a4a)"/>
+<line x1="482" y1="258" x2="658" y2="258" stroke="#4a8a4a" stroke-width="1.6" marker-start="url(#a4a8a4a)" marker-end="url(#a4a8a4a)"/>
+<text x="570" y="252" font-size="11" text-anchor="middle" fill="#4a8a4a" font-weight="bold">virtiofs</text>
+<rect x="40" y="304" width="190" height="52" rx="7" fill="#ffffff" stroke="#888888" stroke-width="1.2"/>
+<text x="135.0" y="327.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">Host network</text>
+<text x="135.0" y="343.0" font-size="11" text-anchor="middle" fill="#555">internet, LAN, tailnet</text>
+<rect x="268" y="304" width="214" height="52" rx="7" fill="#fdf3e4" stroke="#c48a2c" stroke-width="1.2"/>
+<text x="375.0" y="327.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">passt</text>
+<text x="375.0" y="343.0" font-size="11" text-anchor="middle" fill="#555">no host loopback</text>
+<rect x="660" y="304" width="190" height="52" rx="7" fill="#fdf3e4" stroke="#c48a2c" stroke-width="1.2"/>
+<text x="755.0" y="327.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">virtio-net</text>
+<text x="755.0" y="343.0" font-size="11" text-anchor="middle" fill="#555">DHCP, DNS</text>
+<line x1="230" y1="330" x2="266" y2="330" stroke="#c48a2c" stroke-width="1.6" marker-start="url(#ac48a2c)" marker-end="url(#ac48a2c)"/>
+<line x1="482" y1="330" x2="658" y2="330" stroke="#c48a2c" stroke-width="1.6" marker-start="url(#ac48a2c)" marker-end="url(#ac48a2c)"/>
+<text x="570" y="324" font-size="11" text-anchor="middle" fill="#c48a2c" font-weight="bold">vhost-user</text>
+<rect x="40" y="376" width="190" height="52" rx="7" fill="#ffffff" stroke="#888888" stroke-width="1.2"/>
+<text x="135.0" y="399.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">ssh-agent</text>
+<text x="135.0" y="415.0" font-size="11" text-anchor="middle" fill="#555">private key stays here</text>
+<rect x="268" y="376" width="214" height="52" rx="7" fill="#e8f0fb" stroke="#3b6ea5" stroke-width="1.2"/>
+<text x="375.0" y="399.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">ssh-agent proxy</text>
+<text x="375.0" y="415.0" font-size="11" text-anchor="middle" fill="#555">list + sign, logged</text>
+<rect x="660" y="376" width="190" height="52" rx="7" fill="#e8f0fb" stroke="#3b6ea5" stroke-width="1.2"/>
+<text x="755.0" y="399.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">SSH_AUTH_SOCK</text>
+<text x="755.0" y="415.0" font-size="11" text-anchor="middle" fill="#555">ssh, git push, signing</text>
+<line x1="230" y1="402" x2="266" y2="402" stroke="#3b6ea5" stroke-width="1.6" marker-start="url(#a3b6ea5)" marker-end="url(#a3b6ea5)"/>
+<line x1="482" y1="402" x2="658" y2="402" stroke="#3b6ea5" stroke-width="1.6" marker-start="url(#a3b6ea5)" marker-end="url(#a3b6ea5)"/>
+<text x="570" y="396" font-size="11" text-anchor="middle" fill="#3b6ea5" font-weight="bold">vsock</text>
+<rect x="40" y="520" width="190" height="46" rx="7" fill="#ffffff" stroke="#888888" stroke-width="1.2"/>
+<text x="135.0" y="548.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">nix-daemon</text>
+<rect x="268" y="520" width="214" height="46" rx="7" fill="#ffffff" stroke="#888888" stroke-width="1.2"/>
+<text x="375.0" y="540.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">nix-daemon proxy</text>
+<text x="375.0" y="556.0" font-size="11" text-anchor="middle" fill="#555">system service, untrusted user</text>
+<rect x="660" y="520" width="190" height="46" rx="7" fill="#ffffff" stroke="#888888" stroke-width="1.2"/>
+<text x="755.0" y="540.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">nix-daemon socket</text>
+<text x="755.0" y="556.0" font-size="11" text-anchor="middle" fill="#555">nix build, nix shell</text>
+<line x1="230" y1="543" x2="266" y2="543" stroke="#888888" stroke-width="1.6" marker-start="url(#a888888)" marker-end="url(#a888888)"/>
+<line x1="482" y1="543" x2="658" y2="543" stroke="#888888" stroke-width="1.6" marker-start="url(#a888888)" marker-end="url(#a888888)"/>
+<text x="570" y="537" font-size="11" text-anchor="middle" fill="#888888" font-weight="bold">vsock</text>
+<rect x="40" y="440" width="190" height="46" rx="7" fill="#ffffff" stroke="#888888" stroke-width="1.2"/>
+<text x="135.0" y="460.0" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">journald</text>
+<text x="135.0" y="476.0" font-size="11" text-anchor="middle" fill="#555">every use of the SSH key</text>
+<polyline points="300,413 300,463 232,463" fill="none" stroke="#3b6ea5" stroke-width="1.6" marker-end="url(#a3b6ea5)"/>
+<rect x="880" y="160" width="200" height="406" rx="8" fill="#ffe9d6" stroke="#d2691e" stroke-width="1.2"/>
+<text x="980" y="330" font-size="15" text-anchor="middle" fill="#222" font-weight="bold">Claude Code</text>
+<text x="980" y="356" font-size="11" text-anchor="middle" fill="#555">host&#x27;s tools</text>
+<text x="980" y="372" font-size="11" text-anchor="middle" fill="#555">and dotfiles</text>
+<text x="980" y="388" font-size="11" text-anchor="middle" fill="#555"></text>
+<text x="980" y="404" font-size="11" text-anchor="middle" fill="#555">host&#x27;s Claude</text>
+<text x="980" y="420" font-size="11" text-anchor="middle" fill="#555">settings and</text>
+<text x="980" y="436" font-size="11" text-anchor="middle" fill="#555">sessions (copied)</text>
+<text x="980" y="452" font-size="11" text-anchor="middle" fill="#555"></text>
+<text x="980" y="468" font-size="11" text-anchor="middle" fill="#555">normal permission</text>
+<text x="980" y="484" font-size="11" text-anchor="middle" fill="#555">prompts</text>
+<line x1="850" y1="186" x2="878" y2="186" stroke="#d2691e" stroke-width="1.6" marker-end="url(#ad2691e)"/>
+<line x1="850" y1="258" x2="878" y2="258" stroke="#d2691e" stroke-width="1.6" marker-end="url(#ad2691e)"/>
+<line x1="850" y1="330" x2="878" y2="330" stroke="#d2691e" stroke-width="1.6" marker-end="url(#ad2691e)"/>
+<line x1="850" y1="402" x2="878" y2="402" stroke="#d2691e" stroke-width="1.6" marker-end="url(#ad2691e)"/>
+<line x1="850" y1="543" x2="878" y2="543" stroke="#d2691e" stroke-width="1.6" marker-end="url(#ad2691e)"/></svg>
