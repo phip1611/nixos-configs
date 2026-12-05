@@ -19,6 +19,7 @@
     phip1611 = {
       bootitems.enable = true;
       common = {
+        claude-vm.enable = true;
         user-env = {
           enable = true;
           withDevCAndRust = true;
