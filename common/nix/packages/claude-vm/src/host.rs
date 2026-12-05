@@ -1,5 +1,6 @@
 //! The `claude-vm` command.
 
+use crate::session::{self, User};
 use crate::vm::{Filesystem, Plan, Vm};
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -58,17 +59,27 @@ async fn run(name: String) -> Result<ExitCode> {
     result
 }
 
-/// Runs the VM until it stops.
+/// Writes the guest's config and runs the VM until it stops.
 async fn run_vm(run_dir: &Path) -> Result<ExitCode> {
+    let config_dir = run_dir.join("config");
+    session::write(&config_dir, &current_user()?)?;
     let guest =
         PathBuf::from(std::env::var_os("CLAUDE_VM_GUEST").context("CLAUDE_VM_GUEST is not set")?);
     let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
-    let filesystems = vec![Filesystem {
-        tag: "nix-store".into(),
-        dir: "/nix/store".into(),
-        socket: run_dir.join("fs-nix-store.sock"),
-        readonly: true,
-    }];
+    let filesystems = vec![
+        Filesystem {
+            tag: "nix-store".into(),
+            dir: "/nix/store".into(),
+            socket: run_dir.join("fs-nix-store.sock"),
+            readonly: true,
+        },
+        Filesystem {
+            tag: "config".into(),
+            dir: config_dir.clone(),
+            socket: run_dir.join("fs-config.sock"),
+            readonly: true,
+        },
+    ];
     // SAFETY: plain syscalls.
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
     let plan = Plan {
@@ -92,6 +103,21 @@ async fn run_vm(run_dir: &Path) -> Result<ExitCode> {
 /// The shell's exit code for a process killed by `signal`.
 fn signal_exit(signal: i32) -> ExitCode {
     ExitCode::from(128 + signal as u8)
+}
+
+/// The user who runs claude-vm. The guest gets the same user.
+fn current_user() -> Result<User> {
+    // SAFETY: plain syscalls.
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let name = std::env::var("USER").context("USER is not set")?;
+    let home =
+        PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).canonicalize()?;
+    Ok(User {
+        name,
+        uid,
+        gid,
+        home,
+    })
 }
 
 /// The name of a directory, usable in host and unit names.

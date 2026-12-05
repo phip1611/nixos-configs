@@ -2,8 +2,12 @@
 //!
 //! For now, `claude-vm` boots the guest, a NixOS system (`guest.nix`), with
 //! its console in the terminal (`host`, `vm`).
+//!
+//! Each VM gets a per-VM config (`session`). At boot, `guest-setup.sh`
+//! reads it and creates the user.
 
 mod host;
+mod session;
 mod vm;
 
 use std::process::ExitCode;
