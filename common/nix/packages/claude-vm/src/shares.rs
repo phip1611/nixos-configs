@@ -28,6 +28,8 @@ pub struct Inputs<'a> {
     pub home: &'a Path,
     pub state_home: &'a Path,
     pub cwd: &'a Path,
+    pub ro_dirs: &'a [PathBuf],
+    pub rw_dirs: &'a [PathBuf],
 }
 
 /// Returns all shares, parents before children.
@@ -64,14 +66,28 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
         Ok(path)
     };
 
-    let mut shares = vec![
-        Share {
-            host: inputs.state_home.to_owned(),
-            guest: home.to_owned(),
-            writable: true,
-        },
-        Share::same_path(check(inputs.cwd)?, true),
-    ];
+    // Writable: the current directory and --dir-rw.
+    let mut writable = vec![check(inputs.cwd)?];
+    for dir in inputs.rw_dirs {
+        writable.push(check(dir)?);
+    }
+    let read_only = inputs
+        .ro_dirs
+        .iter()
+        .map(|d| check(d))
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut shares = vec![Share {
+        host: inputs.state_home.to_owned(),
+        guest: home.to_owned(),
+        writable: true,
+    }];
+    for dir in writable {
+        add_unless_covered(&mut shares, dir, true);
+    }
+    for dir in read_only {
+        add_unless_covered(&mut shares, dir, false);
+    }
 
     // Host toolchains, read-only because the host runs code from them.
     let rustup = home.join(".rustup");
@@ -90,4 +106,33 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
     // Parents first, so that children are mounted on top of them.
     shares.sort_by_key(|s| s.guest.components().count());
     Ok(shares)
+}
+
+/// Adds `dir` unless a share already makes it at least as accessible.
+fn add_unless_covered(shares: &mut Vec<Share>, dir: PathBuf, writable: bool) {
+    let covered = shares
+        .iter()
+        .any(|s| s.host == s.guest && dir.starts_with(&s.guest) && (s.writable || !writable));
+    if !covered {
+        shares.push(Share::same_path(dir, writable));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covered_shares_are_skipped() {
+        let mut shares = vec![Share::same_path("/a".into(), false)];
+        add_unless_covered(&mut shares, "/a/b".into(), false);
+        add_unless_covered(&mut shares, "/a/c".into(), true);
+        assert_eq!(
+            shares,
+            [
+                Share::same_path("/a".into(), false),
+                Share::same_path("/a/c".into(), true)
+            ]
+        );
+    }
 }
