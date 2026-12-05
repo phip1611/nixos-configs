@@ -39,6 +39,7 @@ let
     runtimeInputs = with pkgs; [
       bash
       coreutils
+      diffutils
       getent
       findutils
       util-linux
