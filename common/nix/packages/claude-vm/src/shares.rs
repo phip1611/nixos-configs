@@ -3,6 +3,10 @@
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
+/// Where the host's `~/.cargo/bin` appears in the guest. Must match
+/// `guest.nix`.
+const HOST_CARGO_BIN: &str = "/run/claude-vm/host-cargo-bin";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Share {
     pub host: PathBuf,
@@ -47,6 +51,20 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
         },
         Share::same_path(check(inputs.cwd)?, true),
     ];
+
+    // Host toolchains, read-only because the host runs code from them.
+    let rustup = home.join(".rustup");
+    if rustup.is_dir() {
+        shares.push(Share::same_path(rustup, false));
+    }
+    let cargo_bin = home.join(".cargo/bin");
+    if cargo_bin.is_dir() {
+        shares.push(Share {
+            host: cargo_bin,
+            guest: HOST_CARGO_BIN.into(),
+            writable: false,
+        });
+    }
 
     // Parents first, so that children are mounted on top of them.
     shares.sort_by_key(|s| s.guest.components().count());
