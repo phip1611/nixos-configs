@@ -63,6 +63,16 @@ in
 
   programs.zsh.enable = true;
 
+  # Host tools: the host user profile is linked to /etc/profiles/per-user
+  # during setup, which is in PATH by default. The host system profile comes
+  # last.
+  environment.extraInit = ''
+    export PATH="$PATH:/run/claude-vm/host-system/sw/bin"
+    if [ -r ${configDir}/profile.env ]; then
+      . ${configDir}/profile.env
+    fi
+  '';
+
   systemd.services.claude-vm-setup = {
     description = "Set up the claude-vm session";
     wantedBy = [ "multi-user.target" ];
@@ -91,6 +101,7 @@ in
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
       PermitRootLogin = "no";
+      AcceptEnv = [ "COLORTERM" ];
     };
   };
   systemd.sockets.sshd.listenStreams = lib.mkForce [ "vsock::22" ];

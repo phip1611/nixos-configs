@@ -8,6 +8,11 @@ mount -t virtiofs -o ro config "$config"
 # shellcheck source=/dev/null
 . "$config/session.env"
 
+# The hostname tells VMs apart, e.g. in Remote Control session names.
+echo "$CVM_HOSTNAME" >/proc/sys/kernel/hostname
+cp --remove-destination "$(readlink -f /etc/hosts)" /etc/hosts
+echo "127.0.0.2 $CVM_HOSTNAME" >>/etc/hosts
+
 # A user with the same name, UID, and home path as on the host. There is no
 # password: login only works with the per-VM SSH key.
 getent group "$CVM_GID" >/dev/null || echo "cvm:x:$CVM_GID:" >>/etc/group
@@ -26,3 +31,22 @@ while IFS=$'\t' read -r tag mode path; do
   fi
   mount -t virtiofs -o "$mode" "$tag" "$path"
 done <"$config/mounts"
+
+# The host's tools, see `environment.extraInit` in guest.nix.
+mkdir -p /etc/profiles/per-user /run/claude-vm
+if [ -n "$CVM_HOST_PROFILE" ]; then
+  ln -sfn "$CVM_HOST_PROFILE" "/etc/profiles/per-user/$CVM_USER"
+fi
+if [ -n "$CVM_HOST_SYSTEM" ]; then
+  ln -sfn "$CVM_HOST_SYSTEM" /run/claude-vm/host-system
+fi
+
+# The host's home-manager files (dotfiles, global CLAUDE.md), as symlinks.
+# They always follow the host's current generation and replace changes made
+# in the VM.
+if [ -n "$CVM_HM_FILES" ]; then
+  # Without --no-preserve=mode, directories would get the read-only mode of
+  # the store, and the next start couldn't update the links inside them.
+  as_user cp -r --symbolic-link --no-dereference --remove-destination \
+    --no-preserve=mode "$CVM_HM_FILES/." "$CVM_HOME/"
+fi

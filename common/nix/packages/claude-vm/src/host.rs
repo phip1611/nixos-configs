@@ -120,7 +120,8 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     let run_dir = &s.run_dir;
     let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
-    let tags = session::write(&config_dir, &s.user, &s.shares, &ssh_key)?;
+    let hostname = format!("claude-vm-{}", project_name(&s.cwd));
+    let tags = session::write(&config_dir, &s.user, &hostname, &s.shares, &ssh_key)?;
 
     let guest =
         PathBuf::from(std::env::var_os("CLAUDE_VM_GUEST").context("CLAUDE_VM_GUEST is not set")?);
@@ -237,13 +238,15 @@ async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode>
         "UserKnownHostsFile={}",
         key.with_file_name("known_hosts").display()
     );
-    // `-F /dev/null`: no user or system ssh config.
+    // `-F /dev/null`: no user or system ssh config. The terminal's color
+    // support goes to the VM.
     let mut cmd = Command::new("ssh");
     cmd.args(["-F", "/dev/null", "-i"]).arg(key);
     for opt in [
         log_level,
         "IdentityAgent=none",
         "StrictHostKeyChecking=yes",
+        "SendEnv=COLORTERM",
         &known_hosts,
         &proxy,
     ] {

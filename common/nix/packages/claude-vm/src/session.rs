@@ -18,15 +18,43 @@ pub struct User {
 
 /// Writes the config share to `dir` and returns the virtiofs tag of each
 /// share.
-pub fn write(dir: &Path, user: &User, shares: &[Share], ssh_key: &Path) -> Result<Vec<String>> {
+pub fn write(
+    dir: &Path,
+    user: &User,
+    hostname: &str,
+    shares: &[Share],
+    ssh_key: &Path,
+) -> Result<Vec<String>> {
     fs::DirBuilder::new().mode(0o700).create(dir)?;
     let home = &user.home;
+
+    let hm_files = [
+        ".local/state/home-manager/gcroots/current-home",
+        ".local/state/nix/profiles/home-manager",
+    ]
+    .iter()
+    .find_map(|p| home.join(p).canonicalize().ok())
+    .map(|generation| generation.join("home-files"))
+    .filter(|files| files.is_dir());
 
     let env = [
         ("CVM_USER", user.name.clone()),
         ("CVM_UID", user.uid.to_string()),
         ("CVM_GID", user.gid.to_string()),
         ("CVM_HOME", path_str(home)?),
+        ("CVM_HOSTNAME", hostname.to_owned()),
+        (
+            "CVM_HOST_PROFILE",
+            canonical(&format!("/etc/profiles/per-user/{}", user.name)),
+        ),
+        ("CVM_HOST_SYSTEM", canonical("/run/current-system")),
+        (
+            "CVM_HM_FILES",
+            hm_files
+                .map(|p| path_str(&p))
+                .transpose()?
+                .unwrap_or_default(),
+        ),
     ];
     let mut session_env = String::new();
     for (key, value) in env {
@@ -60,6 +88,15 @@ pub fn write(dir: &Path, user: &User, shares: &[Share], ssh_key: &Path) -> Resul
         format!("{SSH_HOST_ALIAS} {host_pub}"),
     )?;
 
+    // Environment for the user's sessions, sourced by `/etc/profile`.
+    let profile = [("TZ", timezone())];
+    let mut profile_env = String::new();
+    for (key, value) in profile {
+        if let Some(value) = value {
+            writeln!(profile_env, "export {key}={}", shell_quote(value.trim()))?;
+        }
+    }
+    fs::write(dir.join("profile.env"), profile_env)?;
     Ok(tags)
 }
 
@@ -86,7 +123,23 @@ fn path_str(path: &Path) -> Result<String> {
         .with_context(|| format!("path is not UTF-8: {}", path.display()))
 }
 
+/// Resolves `path`, e.g. to its store path. Empty if it doesn't exist.
+fn canonical(path: &str) -> String {
+    fs::canonicalize(path)
+        .ok()
+        .and_then(|p| p.to_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
 /// Quotes `value` for a POSIX shell.
 pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
+}
+
+/// The host's time zone name, e.g. `Europe/Berlin`.
+fn timezone() -> Option<String> {
+    let target = fs::read_link("/etc/localtime").ok()?;
+    let target = target.to_str()?;
+    let (_, name) = target.split_once("zoneinfo/")?;
+    Some(name.to_owned())
 }
