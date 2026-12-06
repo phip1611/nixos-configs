@@ -62,7 +62,7 @@ async fn run(name: String) -> Result<ExitCode> {
 /// Writes the guest's config and runs the VM until it stops.
 async fn run_vm(run_dir: &Path) -> Result<ExitCode> {
     let config_dir = run_dir.join("config");
-    session::write(&config_dir, &current_user()?)?;
+    session::write(&config_dir, &current_user()?, &run_dir.join("ssh_key"))?;
     let guest =
         PathBuf::from(std::env::var_os("CLAUDE_VM_GUEST").context("CLAUDE_VM_GUEST is not set")?);
     let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
@@ -83,6 +83,7 @@ async fn run_vm(run_dir: &Path) -> Result<ExitCode> {
     // SAFETY: plain syscalls.
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
     let plan = Plan {
+        vsock: run_dir.join("vsock.sock"),
         log_dir: run_dir.to_owned(),
         filesystems,
         kernel: guest.join("kernel"),

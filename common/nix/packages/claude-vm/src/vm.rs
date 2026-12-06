@@ -12,6 +12,7 @@ use tokio::process::{Child, Command};
 const OVERFLOW_ID: u32 = 65534;
 
 pub struct Plan {
+    pub vsock: PathBuf,
     pub log_dir: PathBuf,
     pub filesystems: Vec<Filesystem>,
     pub kernel: PathBuf,
@@ -98,6 +99,8 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         // when the guest uses them.
         .args(["--memory", &format!("size={}M,shared=on", plan.memory_mib)])
         .args(["--serial", "off", "--console", "tty"])
+        .arg("--vsock")
+        .arg(format!("cid=3,socket={}", plan.vsock.display()))
         .arg("--fs");
     for fs in &plan.filesystems {
         cmd.arg(format!("tag={},socket={}", fs.tag, fs.socket.display()));
