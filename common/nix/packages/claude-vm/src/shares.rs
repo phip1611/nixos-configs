@@ -65,8 +65,9 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
         Ok(path)
     };
 
-    // Writable: the current directory and --dir-rw.
-    let mut writable = vec![check(inputs.cwd)?];
+    // Writable: the current project (its Git repository, if any) and
+    // --dir-rw.
+    let mut writable = vec![check(&project_dir(inputs.cwd))?];
     for dir in inputs.rw_dirs {
         writable.push(check(dir)?);
     }
@@ -115,6 +116,19 @@ fn add_unless_covered(shares: &mut Vec<Share>, dir: PathBuf, writable: bool) {
     if !covered {
         shares.push(Share::same_path(dir, writable));
     }
+}
+
+/// The current project: the Git repository that contains `cwd`, or `cwd`.
+pub fn project_dir(cwd: &Path) -> PathBuf {
+    find_repo(cwd).unwrap_or_else(|| cwd.to_owned())
+}
+
+/// Finds the Git repository or worktree that contains `dir`. Doesn't run
+/// `git`: the repository is untrusted, and its config could run commands.
+fn find_repo(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|d| d.join(".git").exists())
+        .map(Path::to_owned)
 }
 
 #[cfg(test)]
