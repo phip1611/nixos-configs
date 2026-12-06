@@ -30,7 +30,7 @@ pub struct Filesystem {
     pub readonly: bool,
 }
 
-/// A running VM.
+/// A running VM. Its processes die with this process.
 pub struct Vm {
     cloud_hypervisor: Child,
     _helpers: Vec<Child>,
@@ -105,8 +105,18 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
     spawn(cmd)
 }
 
-/// Spawns `cmd`, with the program's name in errors.
+/// Spawns a child that dies with this process.
 fn spawn(mut cmd: Command) -> Result<Child> {
+    cmd.kill_on_drop(true);
+    // SAFETY: prctl() is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let program = cmd.as_std().get_program().to_owned();
     cmd.spawn()
         .with_context(|| format!("cannot start {}", program.to_string_lossy()))

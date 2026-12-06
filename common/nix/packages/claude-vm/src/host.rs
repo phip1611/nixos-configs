@@ -8,6 +8,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use tokio::signal::unix::{SignalKind, signal};
 
 /// Unix socket paths are limited to 108 bytes, so names must be short.
 const MAX_NAME: usize = 24;
@@ -28,13 +29,16 @@ pub fn main() -> Result<ExitCode> {
     Cli::parse();
     let cwd = std::env::current_dir()?.canonicalize()?;
     let name = format!("{}-{}", project_name(&cwd), std::process::id());
+    // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
+    // that spawned them, which must live as long as this process.
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     rt.block_on(run(name))
 }
 
-/// Prepares the run dir, runs the VM, and cleans up.
+/// Prepares the run dir, runs the VM, and cleans up in any case, also when a
+/// signal arrives.
 async fn run(name: String) -> Result<ExitCode> {
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     let run_dir = Path::new(&runtime_dir).join("claude-vm").join(&name);
@@ -42,7 +46,18 @@ async fn run(name: String) -> Result<ExitCode> {
         .recursive(true)
         .mode(0o700)
         .create(&run_dir)?;
-    let result = run_vm(&run_dir).await;
+    // Closing the terminal or SIGTERM stop the VM: dropping `run_vm()` kills
+    // all its processes, and the cleanup below runs in any case. Cloud
+    // Hypervisor puts the terminal into raw mode, so Ctrl-C goes to the VM.
+    let mut sigint = signal(SignalKind::interrupt())?;
+    let mut sighup = signal(SignalKind::hangup())?;
+    let mut sigterm = signal(SignalKind::terminate())?;
+    let result = tokio::select! {
+        result = run_vm(&run_dir) => result,
+        _ = sigint.recv() => Ok(signal_exit(libc::SIGINT)),
+        _ = sighup.recv() => Ok(signal_exit(libc::SIGHUP)),
+        _ = sigterm.recv() => Ok(signal_exit(libc::SIGTERM)),
+    };
     let _ = fs::remove_dir_all(&run_dir);
     result
 }
