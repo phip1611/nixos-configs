@@ -1,13 +1,28 @@
 # NixOS configuration of the claude-vm guest.
 #
 # The guest has no disk: the root file system is a tmpfs, and /nix/store comes
-# read-only from the host via virtiofs.
+# read-only from the host via virtiofs. Everything session-specific, e.g. the
+# user, is read at boot from the "config" share that the host prepares for
+# each VM. Thus, one guest closure serves all users and sessions.
 {
   lib,
+  pkgs,
   modulesPath,
   ...
 }:
 
+let
+  setupScript = pkgs.writeShellApplication {
+    name = "claude-vm-setup";
+    runtimeInputs = with pkgs; [
+      bash
+      coreutils
+      getent
+      util-linux
+    ];
+    text = builtins.readFile ./guest-setup.sh;
+  };
+in
 {
   imports = [ (modulesPath + "/profiles/minimal.nix") ];
 
@@ -42,4 +57,17 @@
 
   # Until the host can connect via SSH, the console is the way in.
   services.getty.autologinUser = "root";
+
+  programs.zsh.enable = true;
+
+  systemd.services.claude-vm-setup = {
+    description = "Set up the claude-vm session";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = lib.getExe setupScript;
+      StandardOutput = "journal+console";
+    };
+  };
 }

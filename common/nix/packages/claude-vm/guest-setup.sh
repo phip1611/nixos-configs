@@ -1,0 +1,18 @@
+# Sets up the claude-vm session at boot. Runs as root in the guest. See
+# guest.nix for the overall picture.
+
+config=/run/claude-vm/config
+mkdir -p "$config"
+mount -t virtiofs -o ro config "$config"
+# Written by the host, see `src/session.rs`.
+# shellcheck source=/dev/null
+. "$config/session.env"
+
+# A user with the same name, UID, and home path as on the host. There is no
+# password.
+getent group "$CVM_GID" >/dev/null || echo "cvm:x:$CVM_GID:" >>/etc/group
+echo "$CVM_USER:x:$CVM_UID:$CVM_GID::$CVM_HOME:/run/current-system/sw/bin/zsh" >>/etc/passwd
+echo "$CVM_USER:*:1::::::" >>/etc/shadow
+
+# The home directory, on the guest's tmpfs.
+install -d -m 0700 -o "$CVM_UID" -g "$CVM_GID" "$CVM_HOME"
