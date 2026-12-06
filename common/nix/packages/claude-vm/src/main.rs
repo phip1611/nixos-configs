@@ -5,7 +5,7 @@
 //! 1. plans the shares (`shares`) and writes the guest's per-VM config
 //!    (`session`),
 //! 2. starts one virtiofsd per share, passt, and Cloud Hypervisor (`vm`),
-//! 3. serves the guest's ssh-agent connections (`agent`), and
+//! 3. serves the guest's ssh-agent connections (`agent`, `journal`), and
 //! 4. runs a shell or a command in the guest via SSH over vsock (`host`,
 //!    `vsock`).
 //!
@@ -17,6 +17,7 @@
 
 mod agent;
 mod host;
+mod journal;
 mod ports;
 mod session;
 mod shares;

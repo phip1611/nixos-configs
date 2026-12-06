@@ -1,7 +1,7 @@
 //! Runs the VM: one virtiofsd per share, passt for the network, Cloud
 //! Hypervisor, and the host service for the guest's ssh-agent.
 
-use crate::{agent, ports, vsock};
+use crate::{agent, journal, ports, vsock};
 use anyhow::{Context, Result, bail};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,7 @@ use tokio::process::{Child, Command};
 const OVERFLOW_ID: u32 = 65534;
 
 pub struct Plan {
+    pub name: String,
     pub vsock: PathBuf,
     pub log_dir: PathBuf,
     pub filesystems: Vec<Filesystem>,
@@ -79,15 +80,19 @@ impl Vm {
     }
 }
 
-/// Serves the guest's ssh-agent connections.
+/// Serves the guest's ssh-agent connections. Errors go to the journal.
 fn serve_ssh_agent(plan: &Plan, upstream: PathBuf) -> Result<()> {
     let listener = UnixListener::bind(vsock::listener_path(&plan.vsock, ports::SSH_AGENT))?;
+    let name = plan.name.clone();
     let upstream = Arc::new(upstream);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let upstream = upstream.clone();
-            // An error only ends this connection.
-            tokio::spawn(async move { agent::handle(stream, &upstream).await });
+            let (name, upstream) = (name.clone(), upstream.clone());
+            tokio::spawn(async move {
+                if let Err(e) = agent::handle(name.clone(), stream, &upstream).await {
+                    journal::log(&name, &format!("ssh-agent: {e:#}"));
+                }
+            });
         }
     });
     Ok(())
