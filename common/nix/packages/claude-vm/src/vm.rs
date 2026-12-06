@@ -3,7 +3,8 @@
 
 use crate::{agent, journal, ports, vsock};
 use anyhow::{Context, Result, bail};
-use std::fs::File;
+use std::fs::{self, File};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
@@ -11,9 +12,39 @@ use std::time::Duration;
 use tokio::net::UnixListener;
 use tokio::process::{Child, Command};
 
+/// The lowest priority, for this process and its children.
+const NICE: libc::c_int = 19;
 /// The ID that unmapped users and groups get in a user namespace, see
 /// `/proc/sys/kernel/overflowuid`.
 const OVERFLOW_ID: u32 = 65534;
+/// Prefer VMs when the host runs out of memory.
+const OOM_SCORE_ADJ: &str = "1000";
+/// Set in the environment once this process runs in its scope.
+const SCOPE_ENV: &str = "CLAUDE_VM_SCOPE";
+
+/// Moves this process into its own systemd scope with idle CPU and IO
+/// priority, by running itself again via `systemd-run`. With
+/// cgroup v2, `nice` alone only counts within the same cgroup. Returns only
+/// within the scope.
+pub fn enter_scope(name: &str) -> Result<()> {
+    if std::env::var_os(SCOPE_ENV).is_some() {
+        fs::write("/proc/self/oom_score_adj", OOM_SCORE_ADJ)?;
+        return Ok(());
+    }
+    let err = std::process::Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--collect"])
+        // Otherwise, systemd-run expands `$VAR` in our arguments, e.g. in a
+        // prompt for Claude.
+        .arg("--expand-environment=no")
+        .arg(format!("--unit=claude-vm-{name}"))
+        .arg(format!("--nice={NICE}"))
+        .args(["-p", "CPUWeight=idle", "-p", "IOWeight=1", "--"])
+        .arg(std::env::current_exe()?)
+        .args(std::env::args_os().skip(1))
+        .env(SCOPE_ENV, "1")
+        .exec();
+    Err(err).context("cannot run systemd-run")
+}
 
 pub struct Plan {
     pub name: String,
