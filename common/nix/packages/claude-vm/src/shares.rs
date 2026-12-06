@@ -21,11 +21,14 @@ impl Share {
 }
 
 pub struct Inputs<'a> {
+    pub home: &'a Path,
+    pub state_home: &'a Path,
     pub cwd: &'a Path,
 }
 
 /// Returns all shares, parents before children.
 pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
+    let home = inputs.home;
     let check = |path: &Path| -> Result<PathBuf> {
         let path = path
             .canonicalize()
@@ -36,7 +39,14 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
         Ok(path)
     };
 
-    let mut shares = vec![Share::same_path(check(inputs.cwd)?, true)];
+    let mut shares = vec![
+        Share {
+            host: inputs.state_home.to_owned(),
+            guest: home.to_owned(),
+            writable: true,
+        },
+        Share::same_path(check(inputs.cwd)?, true),
+    ];
 
     // Parents first, so that children are mounted on top of them.
     shares.sort_by_key(|s| s.guest.components().count());
