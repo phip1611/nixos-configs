@@ -1,5 +1,7 @@
 //! claude-vm: runs Claude Code in an isolated Cloud Hypervisor microVM.
 //!
+//! See REQUIREMENTS.md and SECURITY.md for what it does and why.
+//!
 //! On the host, `claude-vm`:
 //!
 //! 1. plans the shares (`shares`) and writes the guest's per-VM config
