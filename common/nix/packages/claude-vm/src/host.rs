@@ -27,6 +27,12 @@ const MAX_NAME: usize = 24;
 #[derive(Debug, Parser)]
 #[command(name = "claude-vm")]
 struct Cli {
+    /// Also share PATH read-only. Can be repeated.
+    #[arg(long = "dir-ro", value_name = "PATH")]
+    ro_dirs: Vec<PathBuf>,
+    /// Also share PATH read-write. Can be repeated.
+    #[arg(long = "dir-rw", value_name = "PATH")]
+    rw_dirs: Vec<PathBuf>,
     /// Show SSH details and keep the VM's logs.
     #[arg(long)]
     debug: bool,
@@ -84,6 +90,8 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
         home: &user.home,
         state_home: &state_home,
         cwd: &cwd,
+        ro_dirs: &cli.ro_dirs,
+        rw_dirs: &cli.rw_dirs,
     })?;
 
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
@@ -347,8 +355,9 @@ mod tests {
     /// The command's own options must reach the command, not clap.
     #[test]
     fn command_arguments_pass_through() {
-        let cli = Cli::try_parse_from(["claude-vm", "-x", "--flag"])
+        let cli = Cli::try_parse_from(["claude-vm", "--dir-ro", "/a", "-x", "--flag"])
             .expect("unknown options should be passed to the command");
+        assert_eq!(cli.ro_dirs, [PathBuf::from("/a")]);
         assert_eq!(cli.args, ["-x", "--flag"]);
     }
 }
