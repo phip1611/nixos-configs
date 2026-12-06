@@ -185,6 +185,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         uid: s.user.uid,
         gid: s.user.gid,
         ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+        known_hosts: s.user.home.join(".ssh/known_hosts"),
         console_log: s.cli.debug,
     };
 
