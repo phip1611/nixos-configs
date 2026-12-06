@@ -1,4 +1,5 @@
-# claude-vm: runs Claude Code in an isolated Cloud Hypervisor microVM.
+# claude-vm: runs Claude Code in an isolated Cloud Hypervisor microVM. See
+# common/nix/packages/claude-vm/README.md.
 #
 # Installs `claude-vm` with default directories, and the nix-daemon proxy
 # that lets VMs build as an untrusted user.
