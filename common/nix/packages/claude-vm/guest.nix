@@ -117,6 +117,30 @@ in
     };
   };
 
+  # The guest caches files it reads, including those from virtiofs. With all
+  # host RAM, it never runs short of memory and keeps the cache forever, so
+  # free page reporting can't return it to the host. Drop it while the VM is
+  # idle: re-reading is cheap, as the host has the files in its own cache.
+  systemd.services.claude-vm-drop-caches = {
+    description = "Return the file cache of an idle VM to the host";
+    serviceConfig.Type = "oneshot";
+    script = ''
+      # 1-minute load average below 1: nothing is building or running.
+      read -r load _ </proc/loadavg
+      if [ "''${load%%.*}" -lt 1 ]; then
+        echo 1 >/proc/sys/vm/drop_caches
+      fi
+    '';
+  };
+  systemd.timers.claude-vm-drop-caches = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "1min";
+      OnUnitActiveSec = "1min";
+      AccuracySec = "5s";
+    };
+  };
+
   # passt on the host provides the network, including DHCP and DNS with
   # the host's search domains.
   networking.useNetworkd = true;
