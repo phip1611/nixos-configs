@@ -10,6 +10,8 @@ In this directory, each `default.nix` usually is a NixOS module.
 There are the following major submodules available:
 - [bootitems](bootitems/README.md): Place various ready-to-use bootitems
   (kernels, initrds) in `/etc/bootitems` for OS development
+- [claude-vm](../nix/packages/claude-vm/): Run Claude Code in an
+  isolated Cloud Hypervisor microVM
 - [network-boot](network-boot/README.md): Configurations for network boot.
 - [user-env](user-env/README.md): typical user-environment specific things,
   such as the shell and CLI tools
