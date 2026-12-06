@@ -1,4 +1,5 @@
-//! Runs the VM: one virtiofsd per share and Cloud Hypervisor.
+//! Runs the VM: one virtiofsd per share, passt for the network, and Cloud
+//! Hypervisor.
 
 use anyhow::{Context, Result, bail};
 use std::fs::File;
@@ -15,6 +16,8 @@ pub struct Plan {
     pub vsock: PathBuf,
     pub log_dir: PathBuf,
     pub filesystems: Vec<Filesystem>,
+    /// vhost-user socket of passt.
+    pub net_socket: PathBuf,
     pub kernel: PathBuf,
     pub initrd: PathBuf,
     pub cmdline: String,
@@ -40,12 +43,13 @@ pub struct Vm {
 }
 
 impl Vm {
-    /// Starts one virtiofsd per share, and then Cloud Hypervisor.
+    /// Starts one virtiofsd per share, passt, and then Cloud Hypervisor.
     pub async fn start(plan: Plan) -> Result<Self> {
-        let mut helpers = Vec::new();
+        let mut helpers = vec![spawn_passt(&plan)?];
         for fs in &plan.filesystems {
             helpers.push(spawn_virtiofsd(&plan, fs)?);
         }
+        wait_for_socket(&plan.net_socket).await?;
         for fs in &plan.filesystems {
             wait_for_socket(&fs.socket).await?;
         }
@@ -60,10 +64,21 @@ impl Vm {
         Ok(self.cloud_hypervisor.try_wait()?)
     }
 
-    /// Stops the VM. virtiofsd exits with it.
+    /// Stops the VM. virtiofsd and passt exit with it.
     pub async fn stop(mut self) {
         let _ = self.cloud_hypervisor.kill().await;
     }
+}
+
+/// The VM's network: like the host's, but without access to the host's
+/// loopback services (`--no-map-gw`).
+fn spawn_passt(plan: &Plan) -> Result<Child> {
+    let mut cmd = Command::new("passt");
+    cmd.args(["--vhost-user", "--foreground", "--quiet", "--one-off"])
+        .arg("--no-map-gw")
+        .arg("--socket")
+        .arg(&plan.net_socket);
+    spawn(cmd, &plan.log_dir.join("passt.log"))
 }
 
 /// Starts an unprivileged, sandboxed virtiofsd for one share.
@@ -108,6 +123,11 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
             true => format!("file={}", plan.log_dir.join("console.log").display()),
             false => "off".into(),
         })
+        .arg("--net")
+        .arg(format!(
+            "vhost_user=true,socket={},vhost_mode=client",
+            plan.net_socket.display()
+        ))
         .arg("--vsock")
         .arg(format!("cid=3,socket={}", plan.vsock.display()))
         .arg("--fs");
