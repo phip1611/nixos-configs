@@ -48,7 +48,7 @@ pub fn write(dir: &Path, user: &User, ssh_key: &Path) -> Result<()> {
 }
 
 /// The host name of every VM in `known_hosts`.
-const SSH_HOST_ALIAS: &str = "claude-vm";
+pub const SSH_HOST_ALIAS: &str = "claude-vm";
 
 /// Generates an ed25519 key pair without passphrase at `path` and
 /// `path.pub`.
@@ -71,6 +71,6 @@ fn path_str(path: &Path) -> Result<String> {
 }
 
 /// Quotes `value` for a POSIX shell.
-fn shell_quote(value: &str) -> String {
+pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }

@@ -2,28 +2,52 @@
 
 use crate::session::{self, User};
 use crate::vm::{Filesystem, Plan, Vm};
-use anyhow::{Context, Result};
+use crate::{ports, vsock};
+use anyhow::{Context, Result, bail};
 use clap::Parser;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::IsTerminal;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
+use tokio::process::Command;
 use tokio::signal::unix::{SignalKind, signal};
 
+const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Unix socket paths are limited to 108 bytes, so names must be short.
 const MAX_NAME: usize = 24;
 
-/// Boots an isolated microVM with its console in the terminal.
-///
-/// Log in as root, without a password. `poweroff` stops the VM.
+/// Runs a shell, or ARGS as a command, in an isolated microVM.
 #[derive(Debug, Parser)]
 #[command(name = "claude-vm")]
-struct Cli {}
+struct Cli {
+    /// Show SSH details and keep the VM's logs.
+    #[arg(long)]
+    debug: bool,
+    /// The command to run, instead of a shell.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    args: Vec<OsString>,
+}
 
-/// Parses the command line and runs the VM.
+/// Everything about one session.
+struct Session {
+    /// The parsed command line.
+    cli: Cli,
+    /// The host user. The guest gets the same user.
+    user: User,
+    /// Sockets, logs, and SSH keys of this VM. Removed when the VM stops,
+    /// unless --debug.
+    run_dir: PathBuf,
+    /// When claude-vm started, for the boot time.
+    start: Instant,
+}
+
+/// Parses the command line and runs the session.
 pub fn main() -> Result<ExitCode> {
-    Cli::parse();
+    let cli = Cli::parse();
     let cwd = std::env::current_dir()?.canonicalize()?;
     let name = format!("{}-{}", project_name(&cwd), std::process::id());
     // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
@@ -31,38 +55,56 @@ pub fn main() -> Result<ExitCode> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(run(name))
+    rt.block_on(run(cli, name))
 }
 
 /// Prepares the run dir, runs the VM, and cleans up in any case, also when a
 /// signal arrives.
-async fn run(name: String) -> Result<ExitCode> {
+async fn run(cli: Cli, name: String) -> Result<ExitCode> {
+    let start = Instant::now();
+    let user = current_user()?;
+
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     let run_dir = Path::new(&runtime_dir).join("claude-vm").join(&name);
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&run_dir)?;
-    // Closing the terminal or SIGTERM stop the VM: dropping `run_vm()` kills
-    // all its processes, and the cleanup below runs in any case. Cloud
-    // Hypervisor puts the terminal into raw mode, so Ctrl-C goes to the VM.
+    let session = Session {
+        cli,
+        user,
+        run_dir,
+        start,
+    };
+    // Ctrl-C while booting, closing the terminal, or SIGTERM stop the VM:
+    // dropping `run_vm()` kills all its processes, and the cleanup below
+    // runs in any case. With a terminal, ssh puts it into raw mode, so
+    // Ctrl-C goes to the VM instead.
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sighup = signal(SignalKind::hangup())?;
     let mut sigterm = signal(SignalKind::terminate())?;
     let result = tokio::select! {
-        result = run_vm(&run_dir) => result,
+        result = run_vm(&session) => result,
         _ = sigint.recv() => Ok(signal_exit(libc::SIGINT)),
         _ = sighup.recv() => Ok(signal_exit(libc::SIGHUP)),
         _ = sigterm.recv() => Ok(signal_exit(libc::SIGTERM)),
     };
-    let _ = fs::remove_dir_all(&run_dir);
+    if session.cli.debug {
+        eprintln!("claude-vm: logs in {}", session.run_dir.display());
+    } else {
+        let _ = fs::remove_dir_all(&session.run_dir);
+    }
     result
 }
 
-/// Writes the guest's config and runs the VM until it stops.
-async fn run_vm(run_dir: &Path) -> Result<ExitCode> {
+/// Writes the guest's config, starts the VM, waits for the guest's sshd, and
+/// runs the session over SSH. Returns the session's exit code.
+async fn run_vm(s: &Session) -> Result<ExitCode> {
+    let run_dir = &s.run_dir;
+    let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
-    session::write(&config_dir, &current_user()?, &run_dir.join("ssh_key"))?;
+    session::write(&config_dir, &s.user, &ssh_key)?;
+
     let guest =
         PathBuf::from(std::env::var_os("CLAUDE_VM_GUEST").context("CLAUDE_VM_GUEST is not set")?);
     let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
@@ -80,21 +122,121 @@ async fn run_vm(run_dir: &Path) -> Result<ExitCode> {
             readonly: true,
         },
     ];
-    // SAFETY: plain syscalls.
-    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let vsock_path = run_dir.join("vsock.sock");
     let plan = Plan {
-        vsock: run_dir.join("vsock.sock"),
-        log_dir: run_dir.to_owned(),
+        vsock: vsock_path.clone(),
+        log_dir: run_dir.clone(),
         filesystems,
         kernel: guest.join("kernel"),
         initrd: guest.join("initrd"),
         cmdline: format!("{} init={}/init", kernel_params.trim(), guest.display()),
         vcpus: host_cpus(),
         memory_mib: host_memory_mib(),
-        uid,
-        gid,
+        uid: s.user.uid,
+        gid: s.user.gid,
+        console_log: s.cli.debug,
     };
-    let status = Vm::start(plan).await?.wait().await?;
+
+    let mut vm = Vm::start(plan).await?;
+    let result = async {
+        wait_until_ready(&mut vm, &vsock_path, run_dir).await?;
+        if s.cli.debug {
+            eprintln!("claude-vm: ready after {:?}", s.start.elapsed());
+        }
+        run_ssh(s, &ssh_key, &vsock_path).await
+    }
+    .await;
+    vm.stop().await;
+    result
+}
+
+/// Waits until the guest's sshd accepts vsock connections. Fails if the VM
+/// stops or doesn't boot in time.
+async fn wait_until_ready(vm: &mut Vm, vsock_path: &Path, run_dir: &Path) -> Result<()> {
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    loop {
+        if let Some(status) = vm.try_wait()? {
+            bail!(
+                "the VM stopped during boot ({status})\n{}",
+                log_tails(run_dir)
+            );
+        }
+        if vsock::connect(vsock_path, ports::SSH).is_ok() {
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            bail!("the VM did not boot in time\n{}", log_tails(run_dir));
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The end of the VM's logs, for error messages.
+fn log_tails(run_dir: &Path) -> String {
+    let mut out = String::new();
+    for log in ["cloud-hypervisor.log", "console.log"] {
+        let content = fs::read_to_string(run_dir.join(log)).unwrap_or_default();
+        let lines: Vec<_> = content.lines().collect();
+        let tail = &lines[lines.len().saturating_sub(15)..];
+        out.push_str(&format!("--- {log}\n{}\n", tail.join("\n")));
+    }
+    out
+}
+
+/// Runs a shell or a command in the guest via SSH over vsock. Returns its
+/// exit code.
+async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode> {
+    let exe = std::env::current_exe()?;
+    let proxy = format!(
+        "ProxyCommand={} __vsock-connect {} {}",
+        exe.display(),
+        vsock_path.display(),
+        ports::SSH
+    );
+    let cli = &s.cli;
+    let mut remote = String::from("exec");
+    if cli.args.is_empty() {
+        remote.push_str(r#" "$SHELL" -l"#);
+    }
+    for arg in &cli.args {
+        remote.push(' ');
+        remote.push_str(&quote(arg)?);
+    }
+
+    let log_level = if cli.debug {
+        "LogLevel=DEBUG1"
+    } else {
+        "LogLevel=ERROR"
+    };
+    let known_hosts = format!(
+        "UserKnownHostsFile={}",
+        key.with_file_name("known_hosts").display()
+    );
+    // `-F /dev/null`: no user or system ssh config.
+    let mut cmd = Command::new("ssh");
+    cmd.args(["-F", "/dev/null", "-i"]).arg(key);
+    for opt in [
+        log_level,
+        "IdentityAgent=none",
+        "StrictHostKeyChecking=yes",
+        &known_hosts,
+        &proxy,
+    ] {
+        cmd.args(["-o", opt]);
+    }
+    cmd.arg(if std::io::stdin().is_terminal() {
+        "-t"
+    } else {
+        "-T"
+    })
+    .arg(format!("{}@{}", s.user.name, session::SSH_HOST_ALIAS))
+    .arg("--")
+    .arg(remote);
+    let status = cmd
+        .kill_on_drop(true)
+        .status()
+        .await
+        .context("cannot run ssh")?;
     Ok(match status.code() {
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         None => signal_exit(status.signal().unwrap_or(0)),
@@ -104,6 +246,14 @@ async fn run_vm(run_dir: &Path) -> Result<ExitCode> {
 /// The shell's exit code for a process killed by `signal`.
 fn signal_exit(signal: i32) -> ExitCode {
     ExitCode::from(128 + signal as u8)
+}
+
+/// Quotes an argument for the guest's shell.
+fn quote(arg: &OsStr) -> Result<String> {
+    let arg = arg
+        .to_str()
+        .with_context(|| format!("argument is not UTF-8: {arg:?}"))?;
+    Ok(session::shell_quote(arg))
 }
 
 /// The user who runs claude-vm. The guest gets the same user.
@@ -152,4 +302,17 @@ fn host_memory_mib() -> u64 {
         .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
         .unwrap_or(4 * 1024 * 1024);
     (kib / 1024) / ALIGN_MIB * ALIGN_MIB
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The command's own options must reach the command, not clap.
+    #[test]
+    fn command_arguments_pass_through() {
+        let cli = Cli::try_parse_from(["claude-vm", "-x", "--flag"])
+            .expect("unknown options should be passed to the command");
+        assert_eq!(cli.args, ["-x", "--flag"]);
+    }
 }
