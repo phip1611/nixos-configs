@@ -24,6 +24,7 @@ let
   # Forwards a guest Unix socket to a host vsock port.
   mkSocketForward = description: path: port: {
     inherit description;
+    unitConfig.DefaultDependencies = false;
     after = [ "claude-vm-setup.service" ];
     requires = [ "claude-vm-setup.service" ];
     wantedBy = [ "multi-user.target" ];
@@ -141,6 +142,7 @@ in
   # during setup, which is in PATH by default. The host system profile and
   # host cargo-installed tools come last.
   environment.extraInit = ''
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
     export PATH="$PATH:/run/claude-vm/host-system/sw/bin:/run/claude-vm/host-cargo-bin"
     if [ -r ${configDir}/profile.env ]; then
       . ${configDir}/profile.env
@@ -153,6 +155,10 @@ in
   systemd.services.claude-vm-setup = {
     description = "Set up the claude-vm session";
     wantedBy = [ "multi-user.target" ];
+    # Start right away. Everything it needs (/, /nix/store, /run, /etc,
+    # users) is ready when systemd starts. Waiting for sysinit.target would
+    # cost about a second, mostly due to systemd's mount rate limit.
+    unitConfig.DefaultDependencies = false;
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
@@ -230,13 +236,21 @@ in
       KbdInteractiveAuthentication = false;
       PermitRootLogin = "no";
       AcceptEnv = [ "COLORTERM" ];
+      # Login only works with the per-VM key, and the user has no password.
+      # Without PAM, sshd doesn't wait for setuid helpers or start a systemd
+      # user manager per login. guest-setup.sh creates XDG_RUNTIME_DIR.
+      UsePAM = false;
     };
   };
-  systemd.sockets.sshd.listenStreams = lib.mkForce [ "vsock::22" ];
+  systemd.sockets.sshd = {
+    listenStreams = lib.mkForce [ "vsock::22" ];
+    unitConfig.DefaultDependencies = false;
+  };
   # The host generates the host key.
   systemd.services.sshd-keygen.enable = false;
   # Connections are accepted early, but served only after the setup.
   systemd.services."sshd@" = {
+    unitConfig.DefaultDependencies = false;
     after = [ "claude-vm-setup.service" ];
     requires = [ "claude-vm-setup.service" ];
   };
