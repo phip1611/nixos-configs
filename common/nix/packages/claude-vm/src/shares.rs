@@ -1,8 +1,13 @@
 //! Which host directories a VM gets, and where.
 
 use anyhow::{Context, Result, bail};
+use std::fs;
+use std::io::Read;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+/// Shared with all VMs at the same path, for worktrees and file exchange.
+pub const SHARED_TMP: &str = "/tmp/claude-vm";
 /// Where the host's `~/.cargo/bin` appears in the guest. Must match
 /// `guest.nix`.
 const HOST_CARGO_BIN: &str = "/run/claude-vm/host-cargo-bin";
@@ -67,7 +72,16 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
 
     // Writable: the current project (its Git repository, if any) and
     // --dir-rw.
-    let mut writable = vec![check(&project_dir(inputs.cwd))?];
+    let mut writable = Vec::new();
+    match find_repo(inputs.cwd) {
+        Some(repo) => {
+            writable.push(check(&repo.root)?);
+            if let Some(common_dir) = repo.common_dir {
+                writable.push(check(&common_dir)?);
+            }
+        }
+        None => writable.push(check(inputs.cwd)?),
+    }
     for dir in inputs.rw_dirs {
         writable.push(check(dir)?);
     }
@@ -82,6 +96,7 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
         guest: home.to_owned(),
         writable: true,
     }];
+    shares.push(Share::same_path(shared_tmp()?, true));
     for dir in writable {
         add_unless_covered(&mut shares, dir, true);
     }
@@ -118,17 +133,95 @@ fn add_unless_covered(shares: &mut Vec<Share>, dir: PathBuf, writable: bool) {
     }
 }
 
+/// Creates `/tmp/claude-vm` or checks that the user owns it. Another local
+/// user could have created it first.
+fn shared_tmp() -> Result<PathBuf> {
+    let path = PathBuf::from(SHARED_TMP);
+    match fs::DirBuilder::new().mode(0o700).create(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e).context("cannot create /tmp/claude-vm"),
+    }
+    let meta = fs::symlink_metadata(&path)?;
+    // SAFETY: getuid() cannot fail.
+    let uid = unsafe { libc::getuid() };
+    if !meta.is_dir() || meta.uid() != uid {
+        bail!("{SHARED_TMP} must be a directory owned by you");
+    }
+    Ok(path)
+}
+
 /// The current project: the Git repository that contains `cwd`, or `cwd`.
 pub fn project_dir(cwd: &Path) -> PathBuf {
-    find_repo(cwd).unwrap_or_else(|| cwd.to_owned())
+    find_repo(cwd).map_or_else(|| cwd.to_owned(), |repo| repo.root)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Repo {
+    root: PathBuf,
+    /// For a worktree: the main repository's Git directory, with objects
+    /// and refs. It usually lies outside `root`.
+    common_dir: Option<PathBuf>,
 }
 
 /// Finds the Git repository or worktree that contains `dir`. Doesn't run
 /// `git`: the repository is untrusted, and its config could run commands.
-fn find_repo(dir: &Path) -> Option<PathBuf> {
-    dir.ancestors()
-        .find(|d| d.join(".git").exists())
-        .map(Path::to_owned)
+fn find_repo(dir: &Path) -> Option<Repo> {
+    for root in dir.ancestors() {
+        let dot_git = root.join(".git");
+        if dot_git.is_dir() {
+            return Some(Repo {
+                root: root.to_owned(),
+                common_dir: None,
+            });
+        }
+        if dot_git.is_file() {
+            return Some(Repo {
+                root: root.to_owned(),
+                common_dir: worktree_common_dir(&dot_git),
+            });
+        }
+    }
+    None
+}
+
+/// Returns the main Git directory of a worktree, or `None` if `dot_git`
+/// doesn't belong to a valid worktree.
+///
+/// A VM can write `.git` files and Git metadata in its writable shares, and
+/// the result is shared read-write. So, like Git itself, only accept a real
+/// Git directory that links back to this worktree. Otherwise, a VM could
+/// get any host directory shared on the next start.
+fn worktree_common_dir(dot_git: &Path) -> Option<PathBuf> {
+    let root = dot_git.parent()?;
+    let git_dir = root.join(read_small(dot_git)?.strip_prefix("gitdir:")?.trim());
+    let git_dir = git_dir.canonicalize().ok()?;
+    let common_dir = git_dir.join(read_small(&git_dir.join("commondir"))?.trim());
+    let common_dir = common_dir.canonicalize().ok()?;
+    let back_link = git_dir.join(read_small(&git_dir.join("gitdir"))?.trim());
+    let valid = git_dir.parent() == Some(&common_dir.join("worktrees"))
+        && ["HEAD", "objects", "refs"]
+            .iter()
+            .all(|e| common_dir.join(e).exists())
+        && back_link.canonicalize().ok()? == dot_git.canonicalize().ok()?;
+    valid.then_some(common_dir)
+}
+
+/// Reads a small regular file. Git metadata can be untrusted: a FIFO would
+/// block, and a link to `/dev/zero` would never end.
+fn read_small(path: &Path) -> Option<String> {
+    const MAX_LEN: u64 = 4096;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut content = String::new();
+    file.take(MAX_LEN).read_to_string(&mut content).ok()?;
+    Some(content)
 }
 
 #[cfg(test)]
