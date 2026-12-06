@@ -88,6 +88,19 @@ pub fn write(
         format!("{SSH_HOST_ALIAS} {host_pub}"),
     )?;
 
+    // Public keys (for commit signing) and known_hosts. Never private keys.
+    let ssh_dir = dir.join("ssh");
+    fs::DirBuilder::new().mode(0o700).create(&ssh_dir)?;
+    if let Ok(entries) = fs::read_dir(home.join(".ssh")) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.ends_with(".pub") || name_str == "known_hosts" {
+                fs::copy(entry.path(), ssh_dir.join(&name))?;
+            }
+        }
+    }
+
     // Environment for the user's sessions, sourced by `/etc/profile`.
     let profile = [("TZ", timezone())];
     let mut profile_env = String::new();

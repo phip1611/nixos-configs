@@ -15,6 +15,24 @@
 let
   configDir = "/run/claude-vm/config";
 
+  # vsock ports of host services. Must match `src/ports.rs`.
+  ports = {
+    sshAgent = 1026;
+  };
+
+  # Forwards a guest Unix socket to a host vsock port.
+  mkSocketForward = description: path: port: {
+    inherit description;
+    after = [ "claude-vm-setup.service" ];
+    requires = [ "claude-vm-setup.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${dirOf path}";
+      ExecStart = "${lib.getExe pkgs.socat} UNIX-LISTEN:${path},fork,mode=0666 VSOCK-CONNECT:2:${toString port}";
+      Restart = "always";
+    };
+  };
+
   setupScript = pkgs.writeShellApplication {
     name = "claude-vm-setup";
     runtimeInputs = with pkgs; [
@@ -65,6 +83,7 @@ in
 
   programs.zsh.enable = true;
 
+  environment.variables.SSH_AUTH_SOCK = "/run/claude-vm/ssh-agent.sock";
   # Host tools: the host user profile is linked to /etc/profiles/per-user
   # during setup, which is in PATH by default. The host system profile and
   # host cargo-installed tools come last.
@@ -99,6 +118,10 @@ in
   };
   # Nothing waits for the network. Claude only needs it once it runs.
   systemd.network.wait-online.enable = false;
+
+  systemd.services.claude-vm-ssh-agent =
+    mkSocketForward "Forward the ssh-agent socket to the host" "/run/claude-vm/ssh-agent.sock"
+      ports.sshAgent;
 
   # The host connects via vsock. Authentication uses a per-VM key.
   services.openssh = {

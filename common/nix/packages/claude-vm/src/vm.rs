@@ -1,11 +1,14 @@
-//! Runs the VM: one virtiofsd per share, passt for the network, and Cloud
-//! Hypervisor.
+//! Runs the VM: one virtiofsd per share, passt for the network, Cloud
+//! Hypervisor, and the host service for the guest's ssh-agent.
 
+use crate::{agent, ports, vsock};
 use anyhow::{Context, Result, bail};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::net::UnixListener;
 use tokio::process::{Child, Command};
 
 /// The ID that unmapped users and groups get in a user namespace, see
@@ -25,6 +28,7 @@ pub struct Plan {
     pub memory_mib: u64,
     pub uid: u32,
     pub gid: u32,
+    pub ssh_auth_sock: Option<PathBuf>,
     /// Write the guest's console to `log_dir`.
     pub console_log: bool,
 }
@@ -43,8 +47,13 @@ pub struct Vm {
 }
 
 impl Vm {
-    /// Starts one virtiofsd per share, passt, and then Cloud Hypervisor.
+    /// Starts the host services for the guest, one virtiofsd per share,
+    /// passt, and then Cloud Hypervisor.
     pub async fn start(plan: Plan) -> Result<Self> {
+        if let Some(upstream) = &plan.ssh_auth_sock {
+            serve_ssh_agent(&plan, upstream.clone())?;
+        }
+
         let mut helpers = vec![spawn_passt(&plan)?];
         for fs in &plan.filesystems {
             helpers.push(spawn_virtiofsd(&plan, fs)?);
@@ -68,6 +77,20 @@ impl Vm {
     pub async fn stop(mut self) {
         let _ = self.cloud_hypervisor.kill().await;
     }
+}
+
+/// Serves the guest's ssh-agent connections.
+fn serve_ssh_agent(plan: &Plan, upstream: PathBuf) -> Result<()> {
+    let listener = UnixListener::bind(vsock::listener_path(&plan.vsock, ports::SSH_AGENT))?;
+    let upstream = Arc::new(upstream);
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let upstream = upstream.clone();
+            // An error only ends this connection.
+            tokio::spawn(async move { agent::handle(stream, &upstream).await });
+        }
+    });
+    Ok(())
 }
 
 /// The guest's DNS server. passt forwards it to the host's resolver, which
