@@ -197,6 +197,9 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         // Shared memory is required by virtiofs. Pages are only allocated
         // when the guest uses them.
         .args(["--memory", &format!("size={}M,shared=on", plan.memory_mib)])
+        // Free page reporting gives memory that the guest freed back to the
+        // host.
+        .args(["--balloon", "size=0,free_page_reporting=on"])
         .args(["--serial", "off"])
         .arg("--console")
         .arg(match plan.console_log {
