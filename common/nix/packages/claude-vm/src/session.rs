@@ -102,6 +102,12 @@ pub fn write(
         }
     }
 
+    // The host's Claude settings, imported by `guest-setup.sh`.
+    let settings = home.join(".claude/settings.json");
+    if settings.is_file() {
+        fs::copy(&settings, dir.join("claude-settings.json"))?;
+    }
+
     // Nix behaves as on the host: client settings (e.g. experimental
     // features), and the same nixpkgs for `nixpkgs#...` and `<nixpkgs>`.
     // Settings that only the daemon uses have no effect for an untrusted
