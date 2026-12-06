@@ -57,6 +57,9 @@ in
 
   # Direct kernel boot: the host passes kernel, initrd, and init.
   boot.loader.grub.enable = false;
+  boot.initrd.includeDefaultModules = false;
+  # Measured: boots about 0.1 s faster than with zstd.
+  boot.initrd.compressor = "cat";
   boot.initrd.availableKernelModules = [ "virtio_pci" ];
   boot.initrd.kernelModules = [ "virtiofs" ];
   boot.kernelModules = [
@@ -66,8 +69,26 @@ in
   # virtio-console: an emulated serial port is slow and delays boot.
   boot.kernelParams = [
     "console=hvc0"
+    "quiet"
+    "systemd.show_status=error"
     # We provide our own sshd on vsock, see below.
     "systemd.ssh_auto=no"
+    # Faster boot: skip probing legacy devices that Cloud Hypervisor doesn't
+    # provide, and checks that don't apply to a VM.
+    "8250.nr_uarts=0"
+    "i8042.noaux"
+    "i8042.nokbd"
+    "i8042.nomux"
+    "i8042.nopnp"
+    "tsc=reliable"
+    "no_timer_check"
+    "cryptomgr.notests"
+    "audit=0"
+    "fsck.mode=skip"
+    # Side-channel mitigations protect guest processes from each other.
+    # Everything in the guest belongs to the agent anyway. The host keeps
+    # its own mitigations.
+    "mitigations=off"
   ];
 
   fileSystems."/" = {
@@ -82,10 +103,33 @@ in
     neededForBoot = true;
   };
 
-  # The host's nix-daemon builds, if anything.
+  # Speed up boot and drop what a disk-less single-purpose VM does not need.
+  # Partly inspired by https://github.com/cyberus-technology/libvirt-tests/pull/64
+  documentation.enable = false;
+  environment.defaultPackages = [ ];
+  environment.stub-ld.enable = false;
+  hardware.enableAllHardware = false;
+  hardware.enableRedistributableFirmware = false;
+  services.logrotate.enable = false;
+  system.switch.enable = false;
+  systemd.services.mount-pstore.enable = false;
   nix.enable = false;
+  networking.firewall.enable = false;
   networking.hostName = "claude-vm";
   security.sudo.enable = false;
+  services.timesyncd.enable = false;
+  services.udisks2.enable = false;
+  systemd.services.systemd-journal-flush.enable = false;
+  # Without a machine ID, systemd treats every boot as the first one, which
+  # costs time. All VMs can share one ID.
+  environment.etc.machine-id.text = "c1a0de5ec0ffee00c1a0de5ec0ffee00\n";
+  # These run on every boot because /etc is fresh, and delay sysinit.target.
+  systemd.services.systemd-journal-catalog-update.enable = false;
+  systemd.services.systemd-update-done.enable = false;
+  # No keymap or font: the VM has no screen.
+  console.enable = false;
+  services.nscd.enable = false;
+  system.nssModules = lib.mkForce [ ];
 
   programs.zsh.enable = true;
 
@@ -196,4 +240,7 @@ in
     after = [ "claude-vm-setup.service" ];
     requires = [ "claude-vm-setup.service" ];
   };
+  systemd.services."serial-getty@hvc0".enable = false;
+  systemd.services."getty@tty1".enable = false;
+  systemd.services."autovt@".enable = false;
 }
