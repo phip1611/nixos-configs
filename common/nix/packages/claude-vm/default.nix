@@ -1,10 +1,12 @@
 # claude-vm: runs Claude Code in an isolated Cloud Hypervisor microVM.
 {
+  cloud-hypervisor,
   lib,
   makeWrapper,
   nixos,
   runCommand,
   rustPlatform,
+  virtiofsd,
 }:
 
 let
@@ -37,5 +39,11 @@ runCommand "claude-vm"
   }
   ''
     makeWrapper ${lib.getExe unwrapped} $out/bin/claude-vm \
-      --set CLAUDE_VM_GUEST ${guest}
+      --set CLAUDE_VM_GUEST ${guest} \
+      --prefix PATH : ${
+        lib.makeBinPath [
+          cloud-hypervisor
+          virtiofsd
+        ]
+      }
   ''

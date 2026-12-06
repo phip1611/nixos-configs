@@ -1,0 +1,101 @@
+//! The `claude-vm` command.
+
+use crate::vm::{Filesystem, Plan, Vm};
+use anyhow::{Context, Result};
+use clap::Parser;
+use std::fs;
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// Unix socket paths are limited to 108 bytes, so names must be short.
+const MAX_NAME: usize = 24;
+
+/// A small VM, enough to boot the guest.
+const VCPUS: u32 = 1;
+const MEMORY_MIB: u64 = 2048;
+
+/// Boots an isolated microVM with its console in the terminal.
+///
+/// Log in as root, without a password. `poweroff` stops the VM.
+#[derive(Debug, Parser)]
+#[command(name = "claude-vm")]
+struct Cli {}
+
+/// Parses the command line and runs the VM.
+pub fn main() -> Result<ExitCode> {
+    Cli::parse();
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let name = format!("{}-{}", project_name(&cwd), std::process::id());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(run(name))
+}
+
+/// Prepares the run dir, runs the VM, and cleans up.
+async fn run(name: String) -> Result<ExitCode> {
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
+    let run_dir = Path::new(&runtime_dir).join("claude-vm").join(&name);
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&run_dir)?;
+    let result = run_vm(&run_dir).await;
+    let _ = fs::remove_dir_all(&run_dir);
+    result
+}
+
+/// Runs the VM until it stops.
+async fn run_vm(run_dir: &Path) -> Result<ExitCode> {
+    let guest =
+        PathBuf::from(std::env::var_os("CLAUDE_VM_GUEST").context("CLAUDE_VM_GUEST is not set")?);
+    let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
+    let filesystems = vec![Filesystem {
+        tag: "nix-store".into(),
+        dir: "/nix/store".into(),
+        socket: run_dir.join("fs-nix-store.sock"),
+        readonly: true,
+    }];
+    // SAFETY: plain syscalls.
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let plan = Plan {
+        log_dir: run_dir.to_owned(),
+        filesystems,
+        kernel: guest.join("kernel"),
+        initrd: guest.join("initrd"),
+        cmdline: format!("{} init={}/init", kernel_params.trim(), guest.display()),
+        vcpus: VCPUS,
+        memory_mib: MEMORY_MIB,
+        uid,
+        gid,
+    };
+    let status = Vm::start(plan).await?.wait().await?;
+    Ok(match status.code() {
+        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        None => signal_exit(status.signal().unwrap_or(0)),
+    })
+}
+
+/// The shell's exit code for a process killed by `signal`.
+fn signal_exit(signal: i32) -> ExitCode {
+    ExitCode::from(128 + signal as u8)
+}
+
+/// The name of a directory, usable in file names.
+fn project_name(dir: &Path) -> String {
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(MAX_NAME)
+        .collect()
+}
