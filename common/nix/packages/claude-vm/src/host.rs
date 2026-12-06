@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 use tokio::process::Command;
 use tokio::signal::unix::{SignalKind, signal};
 
+/// Provided by the NixOS module: a nix-daemon proxy that connects as an
+/// untrusted user. Without it, Nix is not available in the VM.
+const NIX_DAEMON_SOCKET: &str = "/run/claude-vm/nix-daemon.socket";
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Unix socket paths are limited to 108 bytes, so names must be short.
 const MAX_NAME: usize = 24;
@@ -143,7 +146,15 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
     let hostname = format!("claude-vm-{}", project_name(&shares::project_dir(&s.cwd)));
-    let tags = session::write(&config_dir, &s.user, &hostname, &s.shares, &ssh_key)?;
+    let nix_daemon_socket = Some(PathBuf::from(NIX_DAEMON_SOCKET)).filter(|p| p.exists());
+    let tags = session::write(
+        &config_dir,
+        &s.user,
+        &hostname,
+        &s.shares,
+        &ssh_key,
+        nix_daemon_socket.is_some(),
+    )?;
 
     let guest =
         PathBuf::from(std::env::var_os("CLAUDE_VM_GUEST").context("CLAUDE_VM_GUEST is not set")?);
@@ -186,6 +197,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         gid: s.user.gid,
         ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
         known_hosts: s.user.home.join(".ssh/known_hosts"),
+        nix_daemon_socket,
         console_log: s.cli.debug,
     };
 
