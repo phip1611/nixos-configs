@@ -22,6 +22,7 @@ pub fn write(
     dir: &Path,
     user: &User,
     hostname: &str,
+    project_key: &str,
     shares: &[Share],
     ssh_key: &Path,
     nix_daemon: bool,
@@ -44,6 +45,7 @@ pub fn write(
         ("CVM_GID", user.gid.to_string()),
         ("CVM_HOME", path_str(home)?),
         ("CVM_HOSTNAME", hostname.to_owned()),
+        ("CVM_PROJECT_KEY", project_key.to_owned()),
         (
             "CVM_HOST_PROFILE",
             canonical(&format!("/etc/profiles/per-user/{}", user.name)),
