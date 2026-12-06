@@ -1,0 +1,70 @@
+//! Host side of Cloud Hypervisor's hybrid vsock.
+//!
+//! The host connects to the VM's vsock Unix socket and sends
+//! `CONNECT <port>\n`. Cloud Hypervisor answers `OK <port>\n` once the guest
+//! accepted the connection. Guest-initiated connections to port `P` arrive
+//! at the Unix socket `<socket>_<P>` on the host.
+
+use anyhow::{Context, Result, bail};
+use std::ffi::OsString;
+use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::process::ExitCode;
+use std::thread;
+
+/// Connects to `port` in the guest.
+pub fn connect(vsock: &Path, port: u32) -> Result<UnixStream> {
+    let mut stream = UnixStream::connect(vsock)?;
+    stream.write_all(format!("CONNECT {port}\n").as_bytes())?;
+    // Read byte by byte so that no payload after the reply is consumed.
+    let mut reply = Vec::new();
+    let mut byte = [0u8];
+    while byte[0] != b'\n' {
+        if stream.read(&mut byte)? == 0 {
+            bail!("guest port {port} not ready");
+        }
+        reply.push(byte[0]);
+    }
+    if !reply.starts_with(b"OK ") {
+        bail!(
+            "unexpected vsock reply: {}",
+            String::from_utf8_lossy(&reply)
+        );
+    }
+    Ok(stream)
+}
+
+/// `claude-vm __vsock-connect <socket> <port>`: an SSH `ProxyCommand` that
+/// connects stdin and stdout to a guest port.
+pub fn connect_main(args: &[OsString]) -> Result<ExitCode> {
+    let [socket, port] = args else {
+        bail!("usage: __vsock-connect <socket> <port>");
+    };
+    let port = port
+        .to_str()
+        .and_then(|p| p.parse().ok())
+        .context("invalid port")?;
+    let mut from_guest = connect(Path::new(socket), port)?;
+    let mut to_guest = from_guest.try_clone()?;
+    thread::spawn(move || {
+        let _ = copy(&mut io::stdin().lock(), &mut to_guest);
+        let _ = to_guest.shutdown(std::net::Shutdown::Write);
+    });
+    copy(&mut from_guest, &mut io::stdout().lock())?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Like `io::copy()`, but flushes after each write and never uses
+/// `splice()`.
+fn copy(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = from.read(&mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        to.write_all(&buf[..n])?;
+        to.flush()?;
+    }
+}
