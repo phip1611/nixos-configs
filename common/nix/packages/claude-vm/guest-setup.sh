@@ -51,6 +51,13 @@ if [ -n "$CVM_HM_FILES" ]; then
     --no-preserve=mode "$CVM_HM_FILES/." "$CVM_HOME/"
 fi
 
+mkdir -p /etc/nix
+for file in nix.conf registry.json; do
+  if [ -f "$config/$file" ]; then
+    ln -sfn "$config/$file" "/etc/nix/$file"
+  fi
+done
+
 # Public keys and known_hosts for SSH and commit signing. The private key
 # stays on the host.
 shopt -s nullglob
