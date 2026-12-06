@@ -13,10 +13,6 @@ use tokio::signal::unix::{SignalKind, signal};
 /// Unix socket paths are limited to 108 bytes, so names must be short.
 const MAX_NAME: usize = 24;
 
-/// A small VM, enough to boot the guest.
-const VCPUS: u32 = 1;
-const MEMORY_MIB: u64 = 2048;
-
 /// Boots an isolated microVM with its console in the terminal.
 ///
 /// Log in as root, without a password. `poweroff` stops the VM.
@@ -81,8 +77,8 @@ async fn run_vm(run_dir: &Path) -> Result<ExitCode> {
         kernel: guest.join("kernel"),
         initrd: guest.join("initrd"),
         cmdline: format!("{} init={}/init", kernel_params.trim(), guest.display()),
-        vcpus: VCPUS,
-        memory_mib: MEMORY_MIB,
+        vcpus: host_cpus(),
+        memory_mib: host_memory_mib(),
         uid,
         gid,
     };
@@ -113,4 +109,20 @@ fn project_name(dir: &Path) -> String {
         })
         .take(MAX_NAME)
         .collect()
+}
+
+fn host_cpus() -> u32 {
+    std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
+}
+
+/// The host's RAM, rounded down to 128 MiB. The guest doesn't see swap.
+fn host_memory_mib() -> u64 {
+    const ALIGN_MIB: u64 = 128;
+    let meminfo = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let kib: u64 = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+        .unwrap_or(4 * 1024 * 1024);
+    (kib / 1024) / ALIGN_MIB * ALIGN_MIB
 }
