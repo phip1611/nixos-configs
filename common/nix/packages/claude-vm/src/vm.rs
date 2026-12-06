@@ -70,12 +70,27 @@ impl Vm {
     }
 }
 
+/// The guest's DNS server. passt forwards it to the host's resolver, which
+/// also knows tailnet names (MagicDNS). Link-local, so it can't collide with
+/// a real network.
+const GUEST_DNS: &str = "169.254.1.53";
+/// The host's resolver: systemd-resolved, see resolved.conf(5).
+const HOST_DNS: &str = "127.0.0.53";
+
 /// The VM's network: like the host's, but without access to the host's
-/// loopback services (`--no-map-gw`).
+/// loopback services (`--no-map-gw`), except for DNS.
 fn spawn_passt(plan: &Plan) -> Result<Child> {
     let mut cmd = Command::new("passt");
     cmd.args(["--vhost-user", "--foreground", "--quiet", "--one-off"])
         .arg("--no-map-gw")
+        .args([
+            "--dns",
+            GUEST_DNS,
+            "--dns-forward",
+            GUEST_DNS,
+            "--dns-host",
+            HOST_DNS,
+        ])
         .arg("--socket")
         .arg(&plan.net_socket);
     spawn(cmd, &plan.log_dir.join("passt.log"))
