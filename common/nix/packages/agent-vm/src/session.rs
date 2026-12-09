@@ -5,7 +5,7 @@ use crate::shares::Share;
 use anyhow::{Context, Result, bail};
 use std::fmt::Write as _;
 use std::fs;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -139,6 +139,7 @@ pub fn write(
     }
     // Environment for the user's sessions, sourced by `/etc/profile`.
     let profile = [
+        ("GH_TOKEN", github_token(home)),
         ("NIX_PATH", std::env::var("NIX_PATH").ok()),
         ("TZ", timezone()),
     ];
@@ -148,7 +149,10 @@ pub fn write(
             writeln!(profile_env, "export {key}={}", shell_quote(value.trim()))?;
         }
     }
-    fs::write(dir.join("profile.env"), profile_env)?;
+    let profile_path = dir.join("profile.env");
+    fs::write(&profile_path, profile_env)?;
+    // It may contain the GitHub token.
+    fs::set_permissions(&profile_path, fs::Permissions::from_mode(0o600))?;
     Ok(tags)
 }
 
@@ -197,4 +201,15 @@ fn timezone() -> Option<String> {
     let target = target.to_str()?;
     let (_, name) = target.split_once("zoneinfo/")?;
     Some(name.to_owned())
+}
+
+/// The token for `gh` and Git over HTTPS in the guest: a dedicated one from
+/// `~/.config/agent-vm/gh-token`, or else the one of the host's `gh` login.
+fn github_token(home: &Path) -> Option<String> {
+    if let Ok(token) = fs::read_to_string(home.join(".config/agent-vm/gh-token")) {
+        return Some(token);
+    }
+    let output = Command::new("gh").args(["auth", "token"]).output().ok()?;
+    let token = String::from_utf8(output.stdout).ok()?;
+    (output.status.success() && !token.trim().is_empty()).then_some(token)
 }
