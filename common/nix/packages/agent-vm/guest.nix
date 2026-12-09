@@ -15,6 +15,25 @@
 let
   configDir = "/run/agent-vm/config";
 
+  # vsock ports of host services. Must match `src/ports.rs`.
+  ports = {
+    sshAgent = 1026;
+  };
+
+  # Forwards a guest Unix socket to a host vsock port.
+  mkSocketForward = description: path: port: {
+    inherit description;
+    unitConfig.DefaultDependencies = false;
+    after = [ "agent-vm-setup.service" ];
+    requires = [ "agent-vm-setup.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${dirOf path}";
+      ExecStart = "${lib.getExe pkgs.socat} UNIX-LISTEN:${path},fork,mode=0666 VSOCK-CONNECT:2:${toString port}";
+      Restart = "always";
+    };
+  };
+
   setupScript = pkgs.writeShellApplication {
     name = "agent-vm-setup";
     runtimeInputs = with pkgs; [
@@ -137,6 +156,7 @@ in
     };
   };
 
+  environment.variables.SSH_AUTH_SOCK = "/run/agent-vm/ssh-agent.sock";
   # Host tools: the host user profile is linked to /etc/profiles/per-user
   # during setup, which is in PATH by default. The host system profile and
   # host cargo-installed tools come last.
@@ -176,6 +196,10 @@ in
   };
   # Nothing waits for the network. The agent only needs it once it runs.
   systemd.network.wait-online.enable = false;
+
+  systemd.services.agent-vm-ssh-agent =
+    mkSocketForward "Forward the ssh-agent socket to the host" "/run/agent-vm/ssh-agent.sock"
+      ports.sshAgent;
 
   # The host connects via vsock. Authentication uses a per-VM key.
   services.openssh = {
