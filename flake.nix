@@ -195,6 +195,7 @@
           };
 
           nixosModules = {
+            agent-vm = "${commonSrc.modules}/agent-vm";
             bootitems = "${commonSrc.modules}/bootitems";
             network-boot = "${commonSrc.modules}/network-boot";
             nix-binary-cache = "${commonSrc.modules}/nix-binary-cache";
