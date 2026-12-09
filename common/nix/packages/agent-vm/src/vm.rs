@@ -13,6 +13,8 @@ const OVERFLOW_ID: u32 = 65534;
 
 /// Everything needed to start one VM.
 pub struct Plan {
+    /// Cloud Hypervisor's hybrid vsock socket.
+    pub vsock: PathBuf,
     /// Where the logs of Cloud Hypervisor and the helpers go.
     pub log_dir: PathBuf,
     /// One virtiofsd each.
@@ -109,6 +111,8 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         // when the guest uses them.
         .args(["--memory", &format!("size={}M,shared=on", plan.memory_mib)])
         .args(["--serial", "off", "--console", "tty"])
+        .arg("--vsock")
+        .arg(format!("cid=3,socket={}", plan.vsock.display()))
         .arg("--fs");
     for fs in &plan.filesystems {
         cmd.arg(format!("tag={},socket={}", fs.tag, fs.socket.display()));

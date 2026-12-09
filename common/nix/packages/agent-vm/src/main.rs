@@ -4,7 +4,8 @@
 //! its console in the terminal (`host`, `vm`).
 //!
 //! Each VM gets a per-VM config (`session`). At boot, `guest-setup.sh`
-//! reads it and creates the user.
+//! reads it and creates the user. The guest also runs sshd on vsock, with
+//! keys generated for each VM.
 
 mod host;
 mod session;

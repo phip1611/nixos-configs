@@ -4,6 +4,7 @@
   lib,
   makeWrapper,
   nixos,
+  openssh,
   runCommand,
   rustPlatform,
   virtiofsd,
@@ -43,6 +44,7 @@ runCommand "agent-vm"
       --prefix PATH : ${
         lib.makeBinPath [
           cloud-hypervisor
+          openssh
           virtiofsd
         ]
       }
