@@ -2,24 +2,43 @@
 # See REQUIREMENTS.md and SECURITY.md.
 {
   lib,
+  makeWrapper,
+  nixos,
+  runCommand,
   rustPlatform,
 }:
 
-rustPlatform.buildRustPackage {
-  pname = "agent-vm";
-  version = (lib.importTOML ./Cargo.toml).package.version;
-  src = lib.fileset.toSource {
-    root = ./.;
-    fileset = lib.fileset.unions [
-      ./Cargo.lock
-      ./Cargo.toml
-      ./src
-    ];
+let
+  unwrapped = rustPlatform.buildRustPackage {
+    pname = "agent-vm-unwrapped";
+    version = (lib.importTOML ./Cargo.toml).package.version;
+    src = lib.fileset.toSource {
+      root = ./.;
+      fileset = lib.fileset.unions [
+        ./Cargo.lock
+        ./Cargo.toml
+        ./src
+      ];
+    };
+    cargoLock.lockFile = ./Cargo.lock;
+    meta.mainProgram = "agent-vm";
   };
-  cargoLock.lockFile = ./Cargo.lock;
-  meta = {
-    description = "Run a coding agent in an isolated Cloud Hypervisor microVM";
-    mainProgram = "agent-vm";
-    platforms = lib.platforms.linux;
-  };
-}
+
+  guest = (nixos { imports = [ ./guest.nix ]; }).config.system.build.toplevel;
+in
+runCommand "agent-vm"
+  {
+    nativeBuildInputs = [ makeWrapper ];
+    passthru = { inherit guest unwrapped; };
+    meta = {
+      description = "Run a coding agent in an isolated Cloud Hypervisor microVM";
+      mainProgram = "agent-vm";
+      platforms = lib.platforms.linux;
+    };
+  }
+  # The wrapper adds the guest, so that guest changes don't rebuild the Rust
+  # code.
+  ''
+    makeWrapper ${lib.getExe unwrapped} $out/bin/agent-vm \
+      --set AGENT_VM_GUEST ${guest}
+  ''
