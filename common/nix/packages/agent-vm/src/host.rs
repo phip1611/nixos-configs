@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 use tokio::process::Command;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
+/// Provided by the NixOS module: a nix-daemon proxy that connects as an
+/// untrusted user.
+const NIX_DAEMON_SOCKET: &str = "/run/agent-vm/nix-daemon.socket";
 /// How long the guest may take until its sshd accepts connections.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long ssh may take to end after a forwarded signal, before agent-vm
@@ -151,6 +154,10 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         "agent-vm-{}",
         project_name(&shares::project_dir(&session.cwd))
     );
+    // Without the proxy, Nix in the VM fails with an unclear connection error.
+    if !Path::new(NIX_DAEMON_SOCKET).exists() {
+        bail!("{NIX_DAEMON_SOCKET} is missing: enable the NixOS module of agent-vm");
+    }
     let tags = session::write(
         &config_dir,
         &session.user,
@@ -208,6 +215,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
         allow_ssh: session.cli.ssh,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
+        nix_daemon_socket: PathBuf::from(NIX_DAEMON_SOCKET),
         console_log: session.cli.debug,
     };
 
