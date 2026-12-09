@@ -32,6 +32,7 @@
         };
         system = {
           enable = true;
+          dev-test-taps.enable = true;
           withBleedingEdgeLinux = true;
           withBootscreen = true;
           withDockerRootless = true;
