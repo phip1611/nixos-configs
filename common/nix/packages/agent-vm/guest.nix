@@ -1,9 +1,10 @@
 # NixOS configuration of the agent-vm guest.
 #
 # The guest has no disk: the root file system is a tmpfs, and /nix/store comes
-# read-only from the host via virtiofs. Everything session-specific (user and
-# shared directories) is read at boot from the "config" share that the host
-# prepares for each VM. Thus, one guest closure serves all users and sessions.
+# read-only from the host via virtiofs. Everything session-specific (user,
+# shared directories, host profile paths) is read at boot from the "config"
+# share that the host prepares for each VM. Thus, one guest closure serves all
+# users and sessions.
 {
   lib,
   pkgs,
@@ -136,9 +137,15 @@ in
     };
   };
 
-  # sshd runs without PAM, which would set it otherwise.
+  # Host tools: the host user profile is linked to /etc/profiles/per-user
+  # during setup, which is in PATH by default. The host system profile comes
+  # last.
   environment.extraInit = ''
     export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    export PATH="$PATH:/run/agent-vm/host-system/sw/bin"
+    if [ -r ${configDir}/profile.env ]; then
+      . ${configDir}/profile.env
+    fi
   '';
 
   systemd.services.agent-vm-setup = {
@@ -173,6 +180,7 @@ in
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
       PermitRootLogin = "no";
+      AcceptEnv = [ "COLORTERM" ];
       # Login only works with the per-VM key, and the user has no password.
       # Without PAM, sshd doesn't wait for setuid helpers or start a systemd
       # user manager per login. guest-setup.sh creates XDG_RUNTIME_DIR.
