@@ -48,7 +48,7 @@ pub fn enter_scope(name: &str) -> Result<()> {
 
 /// Everything needed to start one VM.
 pub struct Plan {
-    /// Cloud Hypervisor's hybrid vsock socket.
+    /// Cloud Hypervisor's hybrid vsock socket, see `vsock.rs`.
     pub vsock: PathBuf,
     /// Where the logs of Cloud Hypervisor and the helpers go.
     pub log_dir: PathBuf,
