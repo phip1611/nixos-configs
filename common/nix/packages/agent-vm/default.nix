@@ -1,6 +1,7 @@
 # agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM.
 # See REQUIREMENTS.md and SECURITY.md.
 {
+  bubblewrap,
   cloud-hypervisor,
   lib,
   makeWrapper,
@@ -28,7 +29,12 @@ let
     meta.mainProgram = "agent-vm";
   };
 
-  guest = (nixos { imports = [ ./guest.nix ]; }).config.system.build.toplevel;
+  guest =
+    (nixos {
+      imports = [ ./guest.nix ];
+      # For `host-vm` in the guest.
+      _module.args.agentVm = unwrapped;
+    }).config.system.build.toplevel;
 in
 runCommand "agent-vm"
   {
@@ -41,12 +47,13 @@ runCommand "agent-vm"
     };
   }
   # The wrapper adds the guest, so that guest changes don't rebuild the Rust
-  # code.
+  # code, and the guest can contain the unwrapped binary for `host-vm`.
   ''
     makeWrapper ${lib.getExe unwrapped} $out/bin/agent-vm \
       --set AGENT_VM_GUEST ${guest} \
       --prefix PATH : ${
         lib.makeBinPath [
+          bubblewrap
           cloud-hypervisor
           openssh
           passt
