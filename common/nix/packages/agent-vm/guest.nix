@@ -15,6 +15,25 @@
 let
   configDir = "/run/agent-vm/config";
 
+  # vsock ports of host services. Must match `src/ports.rs`.
+  ports = {
+    sshAgent = 1026;
+  };
+
+  # Forwards a guest Unix socket to a host vsock port.
+  mkSocketForward = description: path: port: {
+    inherit description;
+    unitConfig.DefaultDependencies = false;
+    after = [ "agent-vm-setup.service" ];
+    requires = [ "agent-vm-setup.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${dirOf path}";
+      ExecStart = "${lib.getExe pkgs.socat} UNIX-LISTEN:${path},fork,mode=0666 VSOCK-CONNECT:2:${toString port}";
+      Restart = "always";
+    };
+  };
+
   setupScript = pkgs.writeShellApplication {
     name = "agent-vm-setup";
     runtimeInputs = with pkgs; [
@@ -199,6 +218,11 @@ in
   };
   # Nothing waits for the network. The agent only needs it once it runs.
   systemd.network.wait-online.enable = false;
+
+  environment.variables.SSH_AUTH_SOCK = "/run/agent-vm/ssh-agent.sock";
+  systemd.services.agent-vm-ssh-agent =
+    mkSocketForward "Forward the ssh-agent socket to the host" "/run/agent-vm/ssh-agent.sock"
+      ports.sshAgent;
 
   # Like on the host: builds and file watchers need many open files.
   systemd.settings.Manager.DefaultLimitNOFILE = "524288";
