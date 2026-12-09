@@ -9,7 +9,8 @@
 //!    (`session`),
 //! 2. moves itself into a low-priority systemd scope and starts one
 //!    virtiofsd per share, passt, and Cloud Hypervisor (`vm`),
-//! 3. serves the guest's ssh-agent connections (`agent`, `journal`), and
+//! 3. serves the guest's ssh-agent connections (`agent`, `journal`) and
+//!    port forwards (`forward`), and
 //! 4. runs a shell or a command in the guest via SSH over vsock (`host`,
 //!    `vsock`).
 //!
@@ -21,6 +22,7 @@
 
 mod agent;
 mod banner;
+mod forward;
 mod host;
 mod journal;
 mod ports;

@@ -71,6 +71,12 @@ if [ "$AVM_SSH" != 1 ]; then
   ln -sfn /etc/agent-vm/github-https.gitconfig /etc/gitconfig
 fi
 
+# Port forwards (--port, --publish). --no-block: this unit is still
+# starting.
+while read -r direction port; do
+  systemctl start --no-block "agent-vm-port@$direction-$port.service"
+done <"$config/forwards"
+
 # sshd starts before systemd-tmpfiles, so create its privilege separation
 # directory here.
 install -d -m 0555 /var/empty

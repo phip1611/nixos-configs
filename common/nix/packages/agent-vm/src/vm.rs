@@ -1,6 +1,7 @@
 //! Runs the VM with Cloud Hypervisor, a virtiofsd for each share, passt for the
-//! network, and the host service for the guest's ssh-agent.
+//! network, and the host services for the guest (ssh-agent, port forwards).
 
+use crate::forward::{self, Forward};
 use crate::{agent, journal, ports, vsock};
 use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
@@ -82,6 +83,10 @@ pub struct Plan {
     pub allow_ssh: bool,
     /// The user's `known_hosts`, to log which host a login is for.
     pub known_hosts: PathBuf,
+    /// Host services reachable in the guest (`--port`).
+    pub forward_into_guest: Vec<Forward>,
+    /// Guest services reachable on the host (`--publish`).
+    pub forward_out_of_guest: Vec<Forward>,
     /// Write the guest's console to `log_dir`.
     pub console_log: bool,
 }
@@ -110,11 +115,18 @@ pub struct Vm {
 }
 
 impl Vm {
-    /// Starts the host services for the guest, one virtiofsd per share,
-    /// passt, and then Cloud Hypervisor.
+    /// Starts the host services for the guest (ssh-agent, nix-daemon, port
+    /// forwards), one virtiofsd per share, passt, and then Cloud
+    /// Hypervisor.
     pub async fn start(plan: Plan) -> Result<Self> {
         if let Some(upstream) = &plan.ssh_auth_sock {
             serve_ssh_agent(&plan, upstream.clone())?;
+        }
+        for &f in &plan.forward_into_guest {
+            forward::serve_into_guest(&plan.name, &plan.vsock, f)?;
+        }
+        for &f in &plan.forward_out_of_guest {
+            forward::serve_out_of_guest(&plan.name, &plan.vsock, f).await?;
         }
 
         let mut helpers = vec![spawn_passt(&plan)?];
