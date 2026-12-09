@@ -1,6 +1,7 @@
 //! The `agent-vm` command.
 
 use crate::session::{self, User};
+use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{ports, vsock};
 use anyhow::{Context, Result, bail};
@@ -28,6 +29,8 @@ const SSH_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_NAME: usize = 24;
 
 /// Runs a shell, or ARGS as a command, in an isolated microVM.
+///
+/// The current directory is shared read-write.
 #[derive(Debug, Parser)]
 #[command(name = "agent-vm")]
 struct Cli {
@@ -48,6 +51,10 @@ struct Session {
     /// Sockets, logs, and SSH keys of this VM. Removed when the VM stops,
     /// unless --debug.
     run_dir: PathBuf,
+    /// The directory agent-vm was started in. The session starts there.
+    cwd: PathBuf,
+    /// The host directories that the guest mounts.
+    shares: Vec<Share>,
     /// When agent-vm started, for the boot time.
     start: Instant,
 }
@@ -63,14 +70,17 @@ pub fn main() -> Result<ExitCode> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(run(cli, name))
+    rt.block_on(run(cli, cwd, name))
 }
 
-/// Prepares the run dir, runs the VM, and cleans up in any case, also when a
-/// signal arrives.
-async fn run(cli: Cli, name: String) -> Result<ExitCode> {
+/// Plans the shares and the run dir, runs the VM, and cleans up in any
+/// case, also when a signal arrives.
+async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let start = Instant::now();
     let user = current_user()?;
+
+    let inputs = Inputs { cwd: &cwd };
+    let shares = shares::plan(&inputs)?;
 
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     let run_dir = Path::new(&runtime_dir).join("agent-vm").join(&name);
@@ -82,6 +92,8 @@ async fn run(cli: Cli, name: String) -> Result<ExitCode> {
         cli,
         user,
         run_dir,
+        cwd,
+        shares,
         start,
     };
     // Ctrl-C while booting, closing the terminal, or SIGTERM stop the VM,
@@ -102,12 +114,12 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
     let run_dir = &session.run_dir;
     let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
-    session::write(&config_dir, &session.user, &ssh_key)?;
+    let tags = session::write(&config_dir, &session.user, &session.shares, &ssh_key)?;
 
     let guest =
         PathBuf::from(std::env::var_os("AGENT_VM_GUEST").context("AGENT_VM_GUEST is not set")?);
     let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
-    let filesystems = vec![
+    let mut filesystems = vec![
         Filesystem {
             tag: "nix-store".into(),
             dir: "/nix/store".into(),
@@ -121,6 +133,14 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
             readonly: true,
         },
     ];
+    for (share, tag) in session.shares.iter().zip(tags) {
+        filesystems.push(Filesystem {
+            socket: run_dir.join(format!("fs-{tag}.sock")),
+            tag,
+            dir: share.host.clone(),
+            readonly: !share.writable,
+        });
+    }
     let vsock_path = run_dir.join("vsock.sock");
     let plan = Plan {
         vsock: vsock_path.clone(),
@@ -190,8 +210,8 @@ fn log_tails(run_dir: &Path) -> String {
     out
 }
 
-/// Runs a shell or a command in the guest via SSH over vsock. Returns its
-/// exit code.
+/// Runs a shell or a command in the guest via SSH over vsock, in the
+/// current directory. Returns its exit code.
 async fn run_ssh(
     session: &Session,
     key: &Path,
@@ -205,7 +225,8 @@ async fn run_ssh(
         vsock_path.display(),
         ports::SSH
     );
-    let mut remote = String::from("exec");
+    // Start in the shared cwd, same path as on the host, without an extra shell.
+    let mut remote = format!("cd -- {} && exec", quote(session.cwd.as_os_str())?);
     if session.cli.args.is_empty() {
         remote.push_str(r#" "$SHELL" -l"#);
     }
