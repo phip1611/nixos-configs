@@ -1,7 +1,8 @@
 # agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM. See
 # common/nix/packages/agent-vm/README.md.
 #
-# Installs `agent-vm` with default directories.
+# Installs `agent-vm` with default directories, and the nix-daemon proxy
+# that lets VMs build as an untrusted user.
 
 {
   config,
@@ -18,6 +19,9 @@ let
     virtiofsd = pkgs.pkgsUnstable.virtiofsd;
     linuxPackages_latest = pkgs.pkgsUnstable.linuxPackages_latest;
   };
+
+  # Must match `NIX_DAEMON_SOCKET` in the package.
+  nixDaemonSocket = "/run/agent-vm/nix-daemon.socket";
 
   # Adds the default directories that exist for the current user.
   wrapper = pkgs.writeShellApplication {
@@ -66,5 +70,29 @@ in
     phip1611.packages-overlay.enable = true;
 
     environment.systemPackages = [ wrapper ];
+
+    # VMs talk to the host's nix-daemon through this proxy. It connects as a
+    # dynamic user, which is not in `trusted-users`. A trusted user could,
+    # e.g., import unsigned store paths, and thereby change what the host
+    # runs.
+    systemd.sockets.agent-vm-nix-daemon = {
+      description = "nix-daemon proxy for agent-vm";
+      wantedBy = [ "sockets.target" ];
+      socketConfig = {
+        ListenStream = nixDaemonSocket;
+        # Like the nix-daemon socket itself.
+        SocketMode = "0666";
+      };
+    };
+    systemd.services.agent-vm-nix-daemon = {
+      description = "nix-daemon proxy for agent-vm";
+      requires = [ "nix-daemon.socket" ];
+      after = [ "nix-daemon.socket" ];
+      serviceConfig = {
+        ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd /nix/var/nix/daemon-socket/socket";
+        DynamicUser = true;
+        PrivateNetwork = true;
+      };
+    };
   };
 }
