@@ -6,8 +6,7 @@
 //!    (`session`),
 //! 2. starts one virtiofsd per share, passt, and Cloud Hypervisor (`vm`),
 //! 3. serves the guest's ssh-agent connections (`agent`, `journal`), and
-//! 4. runs a shell or a command in the guest via SSH over vsock (`host`,
-//!    `vsock`).
+//! 4. runs Claude in the guest via SSH over vsock (`host`, `vsock`).
 //!
 //! The guest is a NixOS system (`guest.nix`). At boot, `guest-setup.sh`
 //! reads the per-VM config and sets up the user and the mounts.
