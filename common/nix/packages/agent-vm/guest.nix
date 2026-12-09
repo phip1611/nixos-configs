@@ -1,13 +1,28 @@
 # NixOS configuration of the agent-vm guest.
 #
 # The guest has no disk: the root file system is a tmpfs, and /nix/store comes
-# read-only from the host via virtiofs.
+# read-only from the host via virtiofs. Everything session-specific, e.g. the
+# user, is read at boot from the "config" share that the host prepares for
+# each VM. Thus, one guest closure serves all users and sessions.
 {
   lib,
+  pkgs,
   modulesPath,
   ...
 }:
 
+let
+  setupScript = pkgs.writeShellApplication {
+    name = "agent-vm-setup";
+    runtimeInputs = with pkgs; [
+      bash
+      coreutils
+      getent
+      util-linux
+    ];
+    text = builtins.readFile ./guest-setup.sh;
+  };
+in
 {
   imports = [ (modulesPath + "/profiles/minimal.nix") ];
 
@@ -86,6 +101,18 @@
   services.nscd.enable = false;
   system.nssModules = lib.mkForce [ ];
 
+  # Turns the generic guest into this session's VM, based on the config
+  # share from the host, e.g. by creating the host's user. See guest-setup.sh.
+  systemd.services.agent-vm-setup = {
+    description = "Set up the agent-vm session";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = lib.getExe setupScript;
+      StandardOutput = "journal+console";
+    };
+  };
   # Until the host can connect via SSH, the console is the way in.
   services.getty.autologinUser = "root";
 
