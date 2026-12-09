@@ -40,7 +40,10 @@ let
     runtimeInputs = with pkgs; [
       bash
       coreutils
+      diffutils
       getent
+      findutils
+      systemd
       util-linux
     ];
     text = builtins.readFile ./guest-setup.sh;

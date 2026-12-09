@@ -191,6 +191,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &config_dir,
         &session.user,
         &hostname,
+        &shares::project_key(&session.cwd),
         &session.shares,
         &ssh_key,
         &Access {

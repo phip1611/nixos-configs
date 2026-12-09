@@ -63,12 +63,41 @@ if [ -n "$AVM_HM_FILES" ]; then
     --no-preserve=mode "$AVM_HM_FILES/." "$AVM_HOME/"
 fi
 
-# The host's Claude settings. The guest copies them, not the host: the VM
-# controls its home and could plant symlinks there.
+# The host's Claude settings, and its sessions of the current directory, so
+# that `claude --resume` can continue them. The guest copies them, not the
+# host: the VM controls its home and could plant symlinks there.
 if [ -f "$config/claude-settings.json" ]; then
   as_user mkdir -p "$AVM_HOME/.claude"
   as_user cp --remove-destination "$config/claude-settings.json" \
     "$AVM_HOME/.claude/settings.json"
+fi
+
+# Copies the host's session files from $1 into the VM's session directory
+# $2, if the VM lacks them or the host appended to them. Sessions are
+# append-only logs: if the VM's copy is a prefix of the host's, the host
+# only appended to it. Otherwise, the VM continued the session, and the
+# VM's version stays.
+import_sessions() {
+  local src=$1 dst=$2 f len
+  # NUL-separated paths relative to $src: file names may contain newlines.
+  find "$src" -type f -printf "%P\0" |
+    while IFS= read -r -d "" f; do
+      if [ -e "$dst/$f" ]; then
+        len=$(stat -c %s "$dst/$f")
+        # Skip if the host has nothing new or the VM continued the session.
+        if [ "$(stat -c %s "$src/$f")" -le "$len" ] ||
+          ! cmp -s -n "$len" "$src/$f" "$dst/$f"; then
+          continue
+        fi
+      fi
+      # As the user, so that the copies belong to the user.
+      as_user mkdir -p "$(dirname "$dst/$f")"
+      as_user cp "$src/$f" "$dst/$f"
+    done
+}
+if [ -d /run/agent-vm/host-sessions ]; then
+  import_sessions /run/agent-vm/host-sessions \
+    "$AVM_HOME/.claude/projects/$AVM_PROJECT_KEY"
 fi
 
 mkdir -p /etc/nix
