@@ -130,6 +130,10 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
             rarely_changes: true,
         });
     }
+    let skills = home.join(".claude/skills");
+    if skills.is_dir() {
+        shares.push(Share::same_path(skills, false));
+    }
 
     // Parents first, so that children are mounted on top of them.
     shares.sort_by_key(|s| s.guest.components().count());
