@@ -146,12 +146,15 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
             dir: "/nix/store".into(),
             socket: run_dir.join("fs-nix-store.sock"),
             readonly: true,
+            // Store paths never change.
+            cache_fully: true,
         },
         Filesystem {
             tag: "config".into(),
             dir: config_dir.clone(),
             socket: run_dir.join("fs-config.sock"),
             readonly: true,
+            cache_fully: false,
         },
     ];
     for (share, tag) in s.shares.iter().zip(tags) {
@@ -160,6 +163,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
             tag,
             dir: share.host.clone(),
             readonly: !share.writable,
+            cache_fully: share.rarely_changes,
         });
     }
     let vsock_path = run_dir.join("vsock.sock");
