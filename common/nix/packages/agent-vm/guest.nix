@@ -62,9 +62,6 @@ in
   networking.hostName = "agent-vm";
   security.sudo.enable = false;
 
-  # Until the host can connect via SSH, the console is the way in.
-  services.getty.autologinUser = "root";
-
   programs.zsh.enable = true;
 
   systemd.services.agent-vm-setup = {
