@@ -4,9 +4,14 @@
 //! QEMU, or a custom build of them), its arguments, the working directory,
 //! and the environment via vsock. The host runs it in a bubblewrap sandbox
 //! that sees what the guest sees: the shares at their guest paths,
-//! `/nix/store` read-only, and `/dev/kvm`. The sandbox has no network and
-//! no capabilities, can't create user namespaces, and a seccomp filter
-//! refuses syscalls that kernel exploits often use. The output goes back to
+//! `/nix/store` read-only, and `/dev/kvm`. The sandbox has no capabilities,
+//! can't create user namespaces, and a seccomp filter refuses syscalls that
+//! kernel exploits often use.
+//!
+//! For networking tests, all sandboxes of one agent VM share a private
+//! network with the tap devices `TAPS`. It has no other network, and it
+//! ends with agent-vm. It's a user and network namespace that an
+//! unprivileged `unshare` creates, which the sandboxes join. The output goes back to
 //! the guest, which writes the log. When the guest's command ends, the host
 //! kills the sandbox.
 //!
@@ -29,9 +34,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::sync::Arc;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 /// Output of the program, stdout and stderr.
 const OUTPUT: u8 = 1;
@@ -48,6 +53,19 @@ const MAX_STRINGS: u32 = 64 * 1024;
 const MAX_REQUEST: usize = 4 * 1024 * 1024;
 /// Where `host-vm` writes logs by default, below the shared `/tmp`.
 const LOG_DIR: &str = "/tmp/agent-vm/host-vms";
+/// The tap devices of the private network and their addresses on the host
+/// side, each in a /26. They are the same as on hosts with
+/// `phip1611.common.system.dev-test-taps`, so that VM configs work in both
+/// places. TEST-NET-1 (192.0.2.0/24) [0] is reserved for documentation and
+/// never clashes with a real network.
+///
+/// [0]: https://www.rfc-editor.org/rfc/rfc5737
+const TAPS: [(&str, &str); 4] = [
+    ("tap0", "192.0.2.1"),
+    ("tap1", "192.0.2.65"),
+    ("tap2", "192.0.2.129"),
+    ("tap3", "192.0.2.193"),
+];
 
 /// What the sandbox sees, as in the guest.
 #[derive(Clone)]
@@ -59,15 +77,86 @@ pub struct Sandbox {
     pub links: Vec<(PathBuf, PathBuf)>,
 }
 
+/// The private network of one agent VM, see the module docs.
+struct Network {
+    /// Keeps the namespaces alive, and kills them on drop.
+    _holder: Child,
+    /// The user namespace in which the user owns the taps.
+    user_ns: OwnedFd,
+    /// The network namespace with the taps.
+    net_ns: OwnedFd,
+}
+
+impl Network {
+    async fn start() -> Result<Self> {
+        // The user is root in the new namespaces, but only there. The tap
+        // devices belong to that root, which is the user outside, so that
+        // the sandboxes can use them.
+        let mut script = String::from("set -eu\nip link set lo up\n");
+        // Let VMs on different taps reach each other, and ping work
+        // without capabilities.
+        script += "echo 1 > /proc/sys/net/ipv4/ip_forward\n";
+        script += "echo '0 0' > /proc/sys/net/ipv4/ping_group_range\n";
+        for (tap, address) in TAPS {
+            script += &format!(
+                "ip tuntap add {tap} mode tap multi_queue user 0\n\
+                 ip address add {address}/26 dev {tap}\n\
+                 ip link set {tap} up\n"
+            );
+        }
+        script += "echo ready\nexec sleep infinity\n";
+
+        let mut cmd = Command::new("unshare");
+        cmd.args(["--user", "--map-root-user", "--net", "--", "sh", "-c"])
+            .arg(script)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        // SAFETY: only async-signal-safe calls.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut holder = cmd.spawn().context("cannot run unshare")?;
+        let mut line = String::new();
+        let stdout = holder.stdout.take().context("no stdout")?;
+        BufReader::new(stdout).read_line(&mut line).await?;
+        if line != "ready\n" {
+            let mut error = String::new();
+            let mut stderr = holder.stderr.take().context("no stderr")?;
+            stderr.read_to_string(&mut error).await?;
+            bail!("cannot create the private network: {}", error.trim());
+        }
+        let pid = holder.id().context("unshare ended")?;
+        let ns =
+            |name| -> Result<OwnedFd> { Ok(File::open(format!("/proc/{pid}/ns/{name}"))?.into()) };
+        Ok(Self {
+            user_ns: ns("user")?,
+            net_ns: ns("net")?,
+            _holder: holder,
+        })
+    }
+}
+
 /// Serves the guest's `host-vm` requests. Errors go to the journal.
 pub fn serve(name: &str, vsock_path: &Path, sandbox: Sandbox) -> Result<()> {
     let listener = UnixListener::bind(vsock::listener_path(vsock_path, ports::HOST_VM))?;
     let (name, sandbox) = (name.to_owned(), Arc::new(sandbox));
     tokio::spawn(async move {
+        let network = Network::start().await.map_err(|e| {
+            journal::log(&name, &format!("host-vm: {e:#}"));
+            format!("{e:#}")
+        });
+        let network = Arc::new(network);
         while let Ok((stream, _)) = listener.accept().await {
-            let (name, sandbox) = (name.clone(), sandbox.clone());
+            let (name, sandbox, network) = (name.clone(), sandbox.clone(), network.clone());
             tokio::spawn(async move {
-                if let Err(e) = handle(&name, stream, &sandbox).await {
+                if let Err(e) = handle(&name, stream, &sandbox, &network).await {
                     journal::log(&name, &format!("host-vm: {e:#}"));
                 }
             });
@@ -77,7 +166,12 @@ pub fn serve(name: &str, vsock_path: &Path, sandbox: Sandbox) -> Result<()> {
 }
 
 /// Runs one program in the sandbox and streams its output to the guest.
-async fn handle(name: &str, stream: tokio::net::UnixStream, sandbox: &Sandbox) -> Result<()> {
+async fn handle(
+    name: &str,
+    stream: tokio::net::UnixStream,
+    sandbox: &Sandbox,
+    network: &Result<Network, String>,
+) -> Result<()> {
     let (mut rx, mut tx) = stream.into_split();
     let mut budget = MAX_REQUEST;
     let cwd = read_list(&mut rx, &mut budget).await?;
@@ -98,6 +192,13 @@ async fn handle(name: &str, stream: tokio::net::UnixStream, sandbox: &Sandbox) -
             return Ok(());
         }
     }
+    let network = match network {
+        Ok(network) => network,
+        Err(e) => {
+            send(&mut tx, ERROR, e.as_bytes()).await?;
+            return Ok(());
+        }
+    };
     journal::log(name, &format!("host-vm: {}", shell_words(&argv)));
 
     let seccomp = seccomp_filter()?;
@@ -113,9 +214,18 @@ async fn handle(name: &str, stream: tokio::net::UnixStream, sandbox: &Sandbox) -
     }
     let info = format!("sandbox: {}", shell_words(&line));
     let seccomp_fd = seccomp.as_raw_fd();
+    let (user_ns, net_ns) = (network.user_ns.as_raw_fd(), network.net_ns.as_raw_fd());
     // SAFETY: only async-signal-safe calls.
     unsafe {
         cmd.pre_exec(move || {
+            // Into the private network. The user namespace first: it owns
+            // the network namespace, and in it, the user may join that.
+            if libc::setns(user_ns, libc::CLONE_NEWUSER) != 0
+                || libc::setns(net_ns, libc::CLONE_NEWNET) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            // After setns, which changes the credentials.
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
@@ -180,12 +290,18 @@ fn sandbox_command(
     sandbox: &Sandbox,
     seccomp: i32,
 ) -> Command {
+    // In the private network, the user is root. The program runs as the
+    // user again.
+    // SAFETY: plain syscalls without arguments.
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
     let mut cmd = Command::new("bwrap");
     // `--clearenv` below: the program only gets the guest's environment.
-    cmd.args(["--unshare-all", "--unshare-user", "--disable-userns"])
-        .args(["--die-with-parent", "--new-session"])
+    cmd.args(["--unshare-all", "--share-net", "--unshare-user"])
+        .args(["--uid", &uid.to_string(), "--gid", &gid.to_string()])
+        .args(["--disable-userns", "--die-with-parent", "--new-session"])
         .args(["--ro-bind", "/nix/store", "/nix/store"])
         .args(["--dev", "/dev", "--dev-bind-try", "/dev/kvm", "/dev/kvm"])
+        .args(["--dev-bind", "/dev/net/tun", "/dev/net/tun"])
         .args(["--proc", "/proc", "--tmpfs", "/tmp"]);
     // `shares` lists parents first, so that children are mounted on top.
     for share in &sandbox.shares {
@@ -354,7 +470,9 @@ fn shell_words(args: &[OsString]) -> String {
 ///
 /// The host only has /nix/store and the shared directories, e.g.
 /// /tmp/agent-vm. The program, its files, and the working directory must be
-/// there. The program has /dev/kvm, but no network.
+/// there. The program has /dev/kvm and a private network with tap0-tap3
+/// (192.0.2.1/26, .65/26, .129/26, and .193/26 on the host side), shared by
+/// all host-vm programs of this VM. It has no other network.
 #[derive(Debug, Parser)]
 #[command(name = "host-vm")]
 struct ClientCli {
