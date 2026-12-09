@@ -30,7 +30,7 @@ const MAX_NAME: usize = 24;
 
 /// Runs a shell, or ARGS as a command, in an isolated microVM.
 ///
-/// The current directory is shared read-write.
+/// The current directory, or its Git repository, is shared read-write.
 #[derive(Debug, Parser)]
 #[command(name = "agent-vm")]
 struct Cli {
@@ -69,7 +69,11 @@ struct Session {
 pub fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
     let cwd = std::env::current_dir()?.canonicalize()?;
-    let name = format!("{}-{}", project_name(&cwd), std::process::id());
+    let name = format!(
+        "{}-{}",
+        project_name(&shares::project_dir(&cwd)),
+        std::process::id()
+    );
     vm::lower_priority()?;
     // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
     // that spawned them, which must live as long as this process.
@@ -135,7 +139,10 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
     let run_dir = &session.run_dir;
     let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
-    let hostname = format!("agent-vm-{}", project_name(&session.cwd));
+    let hostname = format!(
+        "agent-vm-{}",
+        project_name(&shares::project_dir(&session.cwd))
+    );
     let tags = session::write(
         &config_dir,
         &session.user,
