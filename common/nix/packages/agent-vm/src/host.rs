@@ -47,6 +47,8 @@ struct Session {
     cli: Cli,
     /// The host user. The guest gets the same user.
     user: User,
+    /// For logs.
+    name: String,
     /// Sockets, logs, and SSH keys of this VM. Removed when the VM stops,
     /// unless --debug.
     run_dir: PathBuf,
@@ -107,6 +109,7 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let session = Session {
         cli,
         user,
+        name,
         run_dir,
         cwd,
         shares,
@@ -169,6 +172,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     }
     let vsock_path = run_dir.join("vsock.sock");
     let plan = Plan {
+        name: s.name.clone(),
         vsock: vsock_path.clone(),
         log_dir: run_dir.clone(),
         filesystems,
