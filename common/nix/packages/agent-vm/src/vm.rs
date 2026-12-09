@@ -78,6 +78,8 @@ pub struct Plan {
     pub gid: u32,
     /// The host's ssh-agent. None if it has none.
     pub ssh_auth_sock: Option<PathBuf>,
+    /// Allow SSH logins and all signatures, not only Git signatures.
+    pub allow_ssh: bool,
     /// The user's `known_hosts`, to log which host a login is for.
     pub known_hosts: PathBuf,
     /// Write the guest's console to `log_dir`.
@@ -144,13 +146,16 @@ impl Vm {
 fn serve_ssh_agent(plan: &Plan, upstream: PathBuf) -> Result<()> {
     let listener = UnixListener::bind(vsock::listener_path(&plan.vsock, ports::SSH_AGENT))?;
     let (name, known_hosts) = (plan.name.clone(), Arc::new(plan.known_hosts.clone()));
+    let allow_ssh = plan.allow_ssh;
     let upstream = Arc::new(upstream);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let (name, upstream, known_hosts) =
                 (name.clone(), upstream.clone(), known_hosts.clone());
             tokio::spawn(async move {
-                if let Err(e) = agent::handle(name.clone(), stream, &upstream, &known_hosts).await {
+                if let Err(e) =
+                    agent::handle(name.clone(), stream, &upstream, &known_hosts, allow_ssh).await
+                {
                     journal::log(&name, &format!("ssh-agent: {e:#}"));
                 }
             });

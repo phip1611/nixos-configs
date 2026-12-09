@@ -1,7 +1,7 @@
 //! The `agent-vm` command.
 
 use crate::banner::Banner;
-use crate::session::{self, User};
+use crate::session::{self, Access, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{ports, vsock};
@@ -38,6 +38,10 @@ struct Cli {
     /// Also share PATH read-write. Can be repeated.
     #[arg(long = "dir-rw", value_name = "PATH")]
     rw_dirs: Vec<PathBuf>,
+    /// Allow SSH logins with the host's ssh-agent, e.g. `git push` via SSH.
+    /// Without it, the agent only signs Git commits and tags.
+    #[arg(long)]
+    ssh: bool,
     /// Show SSH details and keep the VM's logs.
     #[arg(long)]
     debug: bool,
@@ -151,7 +155,14 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
     let hostname = format!("agent-vm-{}", project_name(&shares::project_dir(&s.cwd)));
-    let tags = session::write(&config_dir, &s.user, &hostname, &s.shares, &ssh_key)?;
+    let tags = session::write(
+        &config_dir,
+        &s.user,
+        &hostname,
+        &s.shares,
+        &ssh_key,
+        &Access { ssh: s.cli.ssh },
+    )?;
 
     let guest =
         PathBuf::from(std::env::var_os("AGENT_VM_GUEST").context("AGENT_VM_GUEST is not set")?);
@@ -197,6 +208,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         uid: s.user.uid,
         gid: s.user.gid,
         ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+        allow_ssh: s.cli.ssh,
         known_hosts: s.user.home.join(".ssh/known_hosts"),
         console_log: s.cli.debug,
     };
@@ -219,7 +231,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
             banner.clear();
             return Err(e);
         }
-        banner.ready(&writable.join(", "));
+        banner.ready(&summary(s, &writable));
         if s.cli.debug {
             eprintln!("agent-vm: ready after {:?}", s.start.elapsed());
         }
@@ -228,6 +240,16 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     .await;
     vm.stop().await;
     result
+}
+
+/// The ready line's summary: writable directories, and whether SSH logins
+/// are allowed.
+fn summary(s: &Session, writable: &[String]) -> String {
+    let mut out = format!("writable: {}", writable.join(", "));
+    if s.cli.ssh {
+        out.push_str(" · SSH logins");
+    }
+    out
 }
 
 /// Waits until the guest's sshd accepts vsock connections. Fails if the VM

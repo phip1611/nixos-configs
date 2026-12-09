@@ -21,6 +21,12 @@ pub struct User {
     pub home: PathBuf,
 }
 
+/// What the guest may use on the host, besides its shares.
+pub struct Access {
+    /// SSH logins via the host's ssh-agent (`--ssh`).
+    pub ssh: bool,
+}
+
 /// Writes the config share to `dir` and returns the virtiofs tag of each
 /// share.
 pub fn write(
@@ -29,6 +35,7 @@ pub fn write(
     hostname: &str,
     shares: &[Share],
     ssh_key: &Path,
+    access: &Access,
 ) -> Result<Vec<String>> {
     fs::DirBuilder::new().mode(0o700).create(dir)?;
     let home = &user.home;
@@ -48,6 +55,7 @@ pub fn write(
         ("AVM_GID", user.gid.to_string()),
         ("AVM_HOME", path_str(home)?),
         ("AVM_HOSTNAME", hostname.to_owned()),
+        ("AVM_SSH", u8::from(access.ssh).to_string()),
         (
             "AVM_HOST_PROFILE",
             canonical(&format!("/etc/profiles/per-user/{}", user.name)),

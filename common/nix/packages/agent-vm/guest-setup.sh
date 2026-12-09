@@ -65,6 +65,12 @@ if [ ${#ssh_files[@]} -gt 0 ]; then
   as_user cp -f "${ssh_files[@]}" "$AVM_HOME/.ssh/"
 fi
 
+# Without --ssh, the host's ssh-agent refuses SSH logins. Use HTTPS and the
+# GitHub token for GitHub instead, so that fetch and push keep working.
+if [ "$AVM_SSH" != 1 ]; then
+  ln -sfn /etc/agent-vm/github-https.gitconfig /etc/gitconfig
+fi
+
 # sshd starts before systemd-tmpfiles, so create its privilege separation
 # directory here.
 install -d -m 0555 /var/empty
