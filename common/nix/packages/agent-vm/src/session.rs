@@ -21,6 +21,14 @@ pub struct User {
     pub home: PathBuf,
 }
 
+/// What the guest may use on the host, besides its shares.
+pub struct Access {
+    /// The host provides its nix-daemon proxy.
+    pub nix_daemon: bool,
+    /// SSH logins via the host's ssh-agent (`--ssh`).
+    pub ssh: bool,
+}
+
 /// Writes the config share to `dir` and returns the virtiofs tag of each
 /// share.
 pub fn write(
@@ -30,7 +38,7 @@ pub fn write(
     project_key: &str,
     shares: &[Share],
     ssh_key: &Path,
-    nix_daemon: bool,
+    access: &Access,
 ) -> Result<Vec<String>> {
     fs::DirBuilder::new().mode(0o700).create(dir)?;
     let home = &user.home;
@@ -51,6 +59,7 @@ pub fn write(
         ("AVM_HOME", path_str(home)?),
         ("AVM_HOSTNAME", hostname.to_owned()),
         ("AVM_PROJECT_KEY", project_key.to_owned()),
+        ("AVM_SSH", u8::from(access.ssh).to_string()),
         (
             "AVM_HOST_PROFILE",
             canonical(&format!("/etc/profiles/per-user/{}", user.name)),
@@ -125,10 +134,11 @@ pub fn write(
             fs::copy(&src, dir.join(file))?;
         }
     }
-    if nix_daemon {
+    if access.nix_daemon {
         // Tells the guest to forward its nix-daemon socket to the host.
         fs::write(dir.join("nix-daemon"), "")?;
     }
+
     // Environment for the user's sessions, sourced by `/etc/profile`.
     let gh_token = home.join(".config/agent-vm/gh-token");
     let profile = [

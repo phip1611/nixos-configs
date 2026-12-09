@@ -1,7 +1,7 @@
 //! The `agent-vm` command.
 
 use crate::banner::Banner;
-use crate::session::{self, User};
+use crate::session::{self, Access, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{ports, vsock};
@@ -38,6 +38,10 @@ struct Cli {
     /// Also share PATH read-write. Can be repeated.
     #[arg(long = "dir-rw", value_name = "PATH")]
     rw_dirs: Vec<PathBuf>,
+    /// Allow SSH logins with the host's ssh-agent, e.g. `git push` via SSH.
+    /// Without it, the agent only signs Git commits and tags.
+    #[arg(long)]
+    ssh: bool,
     /// Start a shell instead of Claude. ARGS are run as a command instead.
     #[arg(long)]
     shell: bool,
@@ -162,7 +166,10 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         &shares::project_key(&s.cwd),
         &s.shares,
         &ssh_key,
-        nix_daemon_socket.is_some(),
+        &Access {
+            nix_daemon: nix_daemon_socket.is_some(),
+            ssh: s.cli.ssh,
+        },
     )?;
 
     let guest =
@@ -205,6 +212,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         uid: s.user.uid,
         gid: s.user.gid,
         ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+        allow_ssh: s.cli.ssh,
         known_hosts: s.user.home.join(".ssh/known_hosts"),
         nix_daemon_socket,
         console_log: s.cli.debug,
@@ -228,7 +236,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
             banner.clear();
             return Err(e);
         }
-        banner.ready(&writable.join(", "));
+        banner.ready(&summary(s, &writable));
         if s.cli.debug {
             eprintln!("agent-vm: ready after {:?}", s.start.elapsed());
         }
@@ -237,6 +245,16 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     .await;
     vm.stop().await;
     result
+}
+
+/// The ready line's summary: writable directories, and whether SSH logins
+/// are allowed.
+fn summary(s: &Session, writable: &[String]) -> String {
+    let mut out = format!("writable: {}", writable.join(", "));
+    if s.cli.ssh {
+        out.push_str(" · SSH logins");
+    }
+    out
 }
 
 /// Waits until the guest's sshd accepts vsock connections. Fails if the VM

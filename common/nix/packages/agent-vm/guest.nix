@@ -218,6 +218,17 @@ in
     mkSocketForward "Forward the ssh-agent socket to the host" "/run/agent-vm/ssh-agent.sock"
       ports.sshAgent;
 
+  # Without --ssh, the host's ssh-agent refuses logins. GitHub then works
+  # via HTTPS and the GitHub token, see guest-setup.sh.
+  environment.etc."agent-vm/github-https.gitconfig".text = ''
+    [url "https://github.com/"]
+      insteadOf = git@github.com:
+      insteadOf = ssh://git@github.com/
+    [credential "https://github.com"]
+      helper =
+      helper = !gh auth git-credential
+  '';
+
   # The host connects via vsock. Authentication uses a per-VM key.
   services.openssh = {
     enable = true;
