@@ -1,7 +1,10 @@
 # agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM.
 {
+  bash,
   bubblewrap,
   cloud-hypervisor,
+  coreutils,
+  iproute2,
   lib,
   makeWrapper,
   nixos,
@@ -9,6 +12,7 @@
   passt,
   runCommand,
   rustPlatform,
+  util-linux,
   virtiofsd,
 }:
 
@@ -55,6 +59,11 @@ runCommand "agent-vm"
           openssh
           passt
           virtiofsd
+          # For the private network of `host-vm`.
+          bash
+          coreutils
+          iproute2
+          util-linux
         ]
       }
   ''
