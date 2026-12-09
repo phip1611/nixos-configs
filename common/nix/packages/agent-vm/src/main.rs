@@ -4,7 +4,8 @@
 //!
 //! 1. plans the shares (`shares`) and writes the guest's per-VM config
 //!    (`session`),
-//! 2. starts one virtiofsd per share, passt, and Cloud Hypervisor (`vm`),
+//! 2. moves itself into a low-priority systemd scope and starts one
+//!    virtiofsd per share, passt, and Cloud Hypervisor (`vm`),
 //! 3. serves the guest's ssh-agent connections (`agent`, `journal`), and
 //! 4. runs Claude in the guest via SSH over vsock (`host`, `vsock`).
 //!

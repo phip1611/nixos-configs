@@ -2,7 +2,7 @@
 
 use crate::session::{self, User};
 use crate::shares::{self, Inputs, Share};
-use crate::vm::{Filesystem, Plan, Vm};
+use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{ports, vsock};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
@@ -54,7 +54,7 @@ struct Session {
     cli: Cli,
     /// The host user. The guest gets the same user.
     user: User,
-    /// For logs.
+    /// For logs and the systemd scope.
     name: String,
     /// Sockets, logs, and SSH keys of this VM. Removed when the VM stops,
     /// unless --debug.
@@ -67,15 +67,18 @@ struct Session {
     start: Instant,
 }
 
-/// Parses the command line and runs the session.
+/// Parses the command line, moves into the VM's scope, and runs the
+/// session.
 pub fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
     let cwd = std::env::current_dir()?.canonicalize()?;
+    // The PID stays the same in the scope: `systemd-run --scope` execs.
     let name = format!(
         "{}-{}",
         project_name(&shares::project_dir(&cwd)),
         std::process::id()
     );
+    vm::enter_scope(&name)?;
     // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
     // that spawned them, which must live as long as this process.
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -344,7 +347,7 @@ fn current_user() -> Result<User> {
     })
 }
 
-/// The name of a directory, usable in host names.
+/// The name of a directory, usable in host and unit names.
 fn project_name(dir: &Path) -> String {
     dir.file_name()
         .map(|n| n.to_string_lossy().into_owned())
