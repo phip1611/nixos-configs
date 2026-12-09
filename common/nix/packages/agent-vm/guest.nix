@@ -47,4 +47,27 @@
 
   # Like on the host: builds and file watchers need many open files.
   systemd.settings.Manager.DefaultLimitNOFILE = "524288";
+  # The guest caches files it reads, including those from virtiofs. With all
+  # host RAM, it never runs short of memory and keeps the cache forever, so
+  # free page reporting can't return it to the host. Drop it while the VM is
+  # idle: re-reading is cheap, as the host has the files in its own cache.
+  systemd.services.agent-vm-drop-caches = {
+    description = "Return the file cache of an idle VM to the host";
+    serviceConfig.Type = "oneshot";
+    script = ''
+      # 1-minute load average below 1: nothing is building or running.
+      read -r load _ </proc/loadavg
+      if [ "''${load%%.*}" -lt 1 ]; then
+        echo 1 >/proc/sys/vm/drop_caches
+      fi
+    '';
+  };
+  systemd.timers.agent-vm-drop-caches = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "1min";
+      OnUnitActiveSec = "1min";
+      AccuracySec = "5s";
+    };
+  };
 }
