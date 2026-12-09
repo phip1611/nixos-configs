@@ -4,7 +4,7 @@
 //!
 //! 1. plans the shares (`shares`) and writes the guest's per-VM config
 //!    (`session`),
-//! 2. starts one virtiofsd per share and Cloud Hypervisor (`vm`), and
+//! 2. starts one virtiofsd per share, passt, and Cloud Hypervisor (`vm`), and
 //! 3. runs a shell or a command in the guest via SSH over vsock (`host`,
 //!    `vsock`).
 //!

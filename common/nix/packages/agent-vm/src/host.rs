@@ -160,6 +160,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         vsock: vsock_path.clone(),
         log_dir: run_dir.clone(),
         filesystems,
+        net_socket: run_dir.join("net.sock"),
         kernel: guest.join("kernel"),
         initrd: guest.join("initrd"),
         cmdline: format!("{} init={}/init", kernel_params.trim(), guest.display()),

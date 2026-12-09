@@ -12,5 +12,7 @@ extend-ignore-re = [
 ]
 
 [default.extend-words]
+# https://passt.top/
+passt = "passt"
 
 [default.extend-identifiers]

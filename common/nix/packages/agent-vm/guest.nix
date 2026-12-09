@@ -86,6 +86,16 @@ in
     };
   };
 
+  # passt on the host provides the network, including DHCP.
+  networking.useNetworkd = true;
+  networking.useDHCP = false;
+  systemd.network.networks."10-passt" = {
+    matchConfig.Type = "ether";
+    networkConfig.DHCP = "yes";
+  };
+  # Nothing waits for the network. Claude only needs it once it runs.
+  systemd.network.wait-online.enable = false;
+
   # The host connects via vsock. Authentication uses a per-VM key.
   services.openssh = {
     enable = true;
