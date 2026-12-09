@@ -57,12 +57,33 @@ if [ -n "$AVM_HM_FILES" ]; then
     --no-preserve=mode "$AVM_HM_FILES/." "$AVM_HOME/"
 fi
 
-# The host's Claude settings. The guest copies them, not the host: the VM
-# controls its home and could plant symlinks there.
+# The host's Claude settings, and its sessions of the current directory, so
+# that `claude --resume` can continue them. The guest copies them, not the
+# host: the VM controls its home and could plant symlinks there. A session
+# that the VM continued keeps the VM's version: copy only what the VM lacks,
+# or what the host only appended to (sessions are append-only logs).
 if [ -f "$config/claude-settings.json" ]; then
   as_user mkdir -p "$AVM_HOME/.claude"
   as_user cp --remove-destination "$config/claude-settings.json" \
     "$AVM_HOME/.claude/settings.json"
+fi
+if [ -d /run/agent-vm/host-sessions ]; then
+  # The inner script expands its variables itself.
+  # shellcheck disable=SC2016
+  as_user env DST="$AVM_HOME/.claude/projects/$AVM_PROJECT_KEY" bash -c '
+    cd /run/agent-vm/host-sessions
+    find . -type f -printf "%P\0" |
+      while IFS= read -r -d "" f; do
+        if [ -e "$DST/$f" ]; then
+          len=$(stat -c %s "$DST/$f")
+          if [ "$(stat -c %s "$f")" -le "$len" ] || ! cmp -s -n "$len" "$f" "$DST/$f"; then
+            continue
+          fi
+        fi
+        mkdir -p "$(dirname "$DST/$f")"
+        cp "$f" "$DST/$f"
+      done
+  '
 fi
 
 mkdir -p /etc/nix
