@@ -63,6 +63,14 @@ if [ -n "$AVM_HM_FILES" ]; then
     --no-preserve=mode "$AVM_HM_FILES/." "$AVM_HOME/"
 fi
 
+# The host's Claude settings. The guest copies them, not the host: the VM
+# controls its home and could plant symlinks there.
+if [ -f "$config/claude-settings.json" ]; then
+  as_user mkdir -p "$AVM_HOME/.claude"
+  as_user cp --remove-destination "$config/claude-settings.json" \
+    "$AVM_HOME/.claude/settings.json"
+fi
+
 mkdir -p /etc/nix
 for file in nix.conf registry.json; do
   if [ -f "$config/$file" ]; then
