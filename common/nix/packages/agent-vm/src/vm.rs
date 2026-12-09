@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 use tokio::process::{Child, Command};
 
@@ -68,6 +68,8 @@ pub struct Plan {
     pub uid: u32,
     /// The host user's GID, for virtiofsd's ID mapping.
     pub gid: u32,
+    /// Write the guest's console to `log_dir`.
+    pub console_log: bool,
 }
 
 /// One virtiofs share.
@@ -105,9 +107,14 @@ impl Vm {
         })
     }
 
-    /// Waits until the VM stops, e.g. after `poweroff` in the guest.
-    pub async fn wait(mut self) -> Result<ExitStatus> {
-        Ok(self.cloud_hypervisor.wait().await?)
+    /// Returns the exit status if the VM stopped.
+    pub fn try_wait(&mut self) -> Result<Option<ExitStatus>> {
+        Ok(self.cloud_hypervisor.try_wait()?)
+    }
+
+    /// Stops the VM. virtiofsd exits with it.
+    pub async fn stop(mut self) {
+        let _ = self.cloud_hypervisor.kill().await;
     }
 }
 
@@ -140,13 +147,11 @@ fn spawn_virtiofsd(plan: &Plan, fs: &Filesystem) -> Result<Child> {
     if fs.readonly {
         cmd.arg("--readonly");
     }
-    let log = File::create(plan.log_dir.join(format!("virtiofsd-{}.log", fs.tag)))?;
-    cmd.stdout(log.try_clone()?).stderr(log);
-    spawn(cmd)
+    let log = plan.log_dir.join(format!("virtiofsd-{}.log", fs.tag));
+    spawn(cmd, &log)
 }
 
-/// Starts Cloud Hypervisor: direct kernel boot, with the guest's console in
-/// the terminal.
+/// Starts Cloud Hypervisor: direct kernel boot, with all devices.
 fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
     let mut cmd = Command::new("cloud-hypervisor");
     cmd.arg("--kernel")
@@ -168,19 +173,26 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         .arg("--serial")
         .arg("off")
         .arg("--console")
-        .arg("tty")
+        .arg(match plan.console_log {
+            true => format!("file={}", plan.log_dir.join("console.log").display()),
+            false => "off".into(),
+        })
         .arg("--vsock")
         .arg(format!("cid=3,socket={}", plan.vsock.display()))
         .arg("--fs");
     for fs in &plan.filesystems {
         cmd.arg(format!("tag={},socket={}", fs.tag, fs.socket.display()));
     }
-    spawn(cmd)
+    spawn(cmd, &plan.log_dir.join("cloud-hypervisor.log"))
 }
 
 /// Spawns a child that dies with this process.
-fn spawn(mut cmd: Command) -> Result<Child> {
-    cmd.kill_on_drop(true);
+fn spawn(mut cmd: Command, log: &Path) -> Result<Child> {
+    let log = File::create(log)?;
+    cmd.stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .kill_on_drop(true);
     // SAFETY: prctl() is async-signal-safe.
     unsafe {
         cmd.pre_exec(|| {

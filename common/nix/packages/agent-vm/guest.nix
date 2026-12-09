@@ -136,9 +136,6 @@ in
     };
   };
 
-  # Until the host can connect via SSH, the console is the way in.
-  services.getty.autologinUser = "root";
-
   systemd.services.agent-vm-setup = {
     description = "Set up the agent-vm session";
     wantedBy = [ "multi-user.target" ];
@@ -177,4 +174,7 @@ in
     after = [ "agent-vm-setup.service" ];
     requires = [ "agent-vm-setup.service" ];
   };
+  systemd.services."serial-getty@hvc0".enable = false;
+  systemd.services."getty@tty1".enable = false;
+  systemd.services."autovt@".enable = false;
 }
