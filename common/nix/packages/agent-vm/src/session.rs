@@ -33,6 +33,7 @@ pub fn write(
     dir: &Path,
     user: &User,
     hostname: &str,
+    project_key: &str,
     shares: &[Share],
     ssh_key: &Path,
     access: &Access,
@@ -54,6 +55,7 @@ pub fn write(
         ("AVM_GID", user.gid.to_string()),
         ("AVM_HOME", path_str(home)?),
         ("AVM_HOSTNAME", hostname.to_owned()),
+        ("AVM_PROJECT_KEY", project_key.to_owned()),
         ("AVM_SSH", u8::from(access.ssh).to_string()),
         (
             "AVM_HOST_PROFILE",
