@@ -129,11 +129,11 @@ in
     };
   };
   # Host tools: the host user profile is linked to /etc/profiles/per-user
-  # during setup, which is in PATH by default. The host system profile comes
-  # last.
+  # during setup, which is in PATH by default. The host system profile and
+  # host cargo-installed tools come last.
   environment.extraInit = ''
     export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-    export PATH="$PATH:/run/agent-vm/host-system/sw/bin"
+    export PATH="$PATH:/run/agent-vm/host-system/sw/bin:/run/agent-vm/host-cargo-bin"
     if [ -r ${configDir}/profile.env ]; then
       . ${configDir}/profile.env
     fi
