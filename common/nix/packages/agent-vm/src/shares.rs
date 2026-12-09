@@ -3,6 +3,10 @@
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
+/// Where the host's `~/.cargo/bin` appears in the guest. Must match
+/// `guest.nix`.
+const HOST_CARGO_BIN: &str = "/run/agent-vm/host-cargo-bin";
+
 /// A host directory that the guest mounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Share {
@@ -12,6 +16,9 @@ pub struct Share {
     pub guest: PathBuf,
     /// Read-write instead of read-only.
     pub writable: bool,
+    /// The host rarely changes it while a VM runs, e.g. toolchains. Thus,
+    /// the guest may cache it without asking the host again.
+    pub rarely_changes: bool,
 }
 
 impl Share {
@@ -21,6 +28,7 @@ impl Share {
             host: path.clone(),
             guest: path,
             writable,
+            rarely_changes: false,
         }
     }
 }
@@ -58,9 +66,28 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
             host: state_home.to_owned(),
             guest: home.to_owned(),
             writable: true,
+            rarely_changes: false,
         },
         Share::same_path(check(cwd)?, true),
     ];
+
+    // Host toolchains, read-only because the host runs code from them.
+    let rustup = home.join(".rustup");
+    if rustup.is_dir() {
+        shares.push(Share {
+            rarely_changes: true,
+            ..Share::same_path(rustup, false)
+        });
+    }
+    let cargo_bin = home.join(".cargo/bin");
+    if cargo_bin.is_dir() {
+        shares.push(Share {
+            host: cargo_bin,
+            guest: HOST_CARGO_BIN.into(),
+            writable: false,
+            rarely_changes: true,
+        });
+    }
 
     // Parents first, so that children are mounted on top of them.
     shares.sort_by_key(|s| s.guest.components().count());
