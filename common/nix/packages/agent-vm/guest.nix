@@ -116,6 +116,10 @@ in
   systemd.services.agent-vm-setup = {
     description = "Set up the agent-vm session";
     wantedBy = [ "multi-user.target" ];
+    # Start right away. Everything it needs (/, /nix/store, /run, /etc,
+    # users) is ready when systemd starts. Waiting for sysinit.target would
+    # cost about a second, mostly due to systemd's mount rate limit.
+    unitConfig.DefaultDependencies = false;
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
@@ -123,6 +127,10 @@ in
       StandardOutput = "journal+console";
     };
   };
+  # sshd runs without PAM, which would set it otherwise.
+  environment.extraInit = ''
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  '';
 
   # The session's terminal: sshd only listens on vsock port 22, see
   # `systemd.sockets.sshd` below, and starts once per connection. It only
@@ -144,9 +152,16 @@ in
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
       PermitRootLogin = "no";
+      # Login only works with the per-VM key, and the user has no password.
+      # Without PAM, sshd doesn't wait for setuid helpers or start a systemd
+      # user manager per login. guest-setup.sh creates XDG_RUNTIME_DIR.
+      UsePAM = false;
     };
   };
-  systemd.sockets.sshd.listenStreams = lib.mkForce [ "vsock::22" ];
+  systemd.sockets.sshd = {
+    listenStreams = lib.mkForce [ "vsock::22" ];
+    unitConfig.DefaultDependencies = false;
+  };
   # The host generates the host key and passes it through the config share.
   systemd.services.sshd-keygen.enable = false;
   # systemd accepts the host's connection as soon as the socket listens, but
@@ -154,6 +169,7 @@ in
   # the keys and created the user. Thus, the connection waits for the setup
   # instead of failing.
   systemd.services."sshd@" = {
+    unitConfig.DefaultDependencies = false;
     after = [ "agent-vm-setup.service" ];
     requires = [ "agent-vm-setup.service" ];
   };
