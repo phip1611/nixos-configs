@@ -16,6 +16,7 @@
 //! (`__vsock-connect`).
 
 mod agent;
+mod banner;
 mod host;
 mod journal;
 mod ports;
