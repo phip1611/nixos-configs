@@ -1,6 +1,7 @@
 //! The per-VM "config" share: everything the guest needs to know about the
 //! session. Read at boot by `guest-setup.sh`.
 
+use crate::forward::Forward;
 use crate::shares::Share;
 use anyhow::{Context, Result, bail};
 use std::fmt::Write as _;
@@ -22,11 +23,15 @@ pub struct User {
 }
 
 /// What the guest may use on the host, besides its shares.
-pub struct Access {
+pub struct Access<'a> {
     /// The host provides its nix-daemon proxy.
     pub nix_daemon: bool,
     /// SSH logins via the host's ssh-agent (`--ssh`).
     pub ssh: bool,
+    /// Host services reachable in the guest (`--port`).
+    pub forward_into_guest: &'a [Forward],
+    /// Guest services reachable on the host (`--publish`).
+    pub forward_out_of_guest: &'a [Forward],
 }
 
 /// Writes the config share to `dir` and returns the virtiofs tag of each
@@ -138,6 +143,17 @@ pub fn write(
         // Tells the guest to forward its nix-daemon socket to the host.
         fs::write(dir.join("nix-daemon"), "")?;
     }
+
+    // The guest side of the port forwards: direction and guest port, one
+    // `socat` each.
+    let mut forwards = String::new();
+    for f in access.forward_into_guest {
+        writeln!(forwards, "into {}", f.listen)?;
+    }
+    for f in access.forward_out_of_guest {
+        writeln!(forwards, "out {}", f.service)?;
+    }
+    fs::write(dir.join("forwards"), forwards)?;
 
     // Environment for the user's sessions, sourced by `/etc/profile`.
     let gh_token = home.join(".config/agent-vm/gh-token");

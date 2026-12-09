@@ -1,6 +1,8 @@
 //! Runs the VM: one virtiofsd per share, passt for the network, Cloud
-//! Hypervisor, and the host services for the guest (ssh-agent, nix-daemon).
+//! Hypervisor, and the host services for the guest (ssh-agent, nix-daemon,
+//! port forwards).
 
+use crate::forward::{self, Forward};
 use crate::{agent, journal, ports, vsock};
 use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
@@ -76,6 +78,10 @@ pub struct Plan {
     pub known_hosts: PathBuf,
     /// The nix-daemon proxy of the NixOS module. None if it has none.
     pub nix_daemon_socket: Option<PathBuf>,
+    /// Host services reachable in the guest (`--port`).
+    pub forward_into_guest: Vec<Forward>,
+    /// Guest services reachable on the host (`--publish`).
+    pub forward_out_of_guest: Vec<Forward>,
     /// Write the guest's console to `log_dir`.
     pub console_log: bool,
 }
@@ -99,14 +105,21 @@ pub struct Vm {
 }
 
 impl Vm {
-    /// Starts the host services for the guest, one virtiofsd per share,
-    /// passt, and then Cloud Hypervisor.
+    /// Starts the host services for the guest (ssh-agent, nix-daemon, port
+    /// forwards), one virtiofsd per share, passt, and then Cloud
+    /// Hypervisor.
     pub async fn start(plan: Plan) -> Result<Self> {
         if let Some(upstream) = &plan.ssh_auth_sock {
             serve_ssh_agent(&plan, upstream.clone())?;
         }
         if let Some(nix) = &plan.nix_daemon_socket {
             std::os::unix::fs::symlink(nix, vsock::listener_path(&plan.vsock, ports::NIX_DAEMON))?;
+        }
+        for &f in &plan.forward_into_guest {
+            forward::serve_into_guest(&plan.name, &plan.vsock, f)?;
+        }
+        for &f in &plan.forward_out_of_guest {
+            forward::serve_out_of_guest(&plan.name, &plan.vsock, f).await?;
         }
 
         let mut helpers = vec![spawn_passt(&plan)?];

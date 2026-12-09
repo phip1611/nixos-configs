@@ -19,6 +19,8 @@ let
   ports = {
     nixDaemon = 1025;
     sshAgent = 1026;
+    forwardIntoGuest = 65536;
+    forwardOutOfGuest = 131072;
   };
 
   # Forwards a guest Unix socket to a host vsock port.
@@ -35,6 +37,29 @@ let
     };
   };
 
+  # The guest side of one port forward. The instance is `<direction>-<port>`,
+  # see `src/forward.rs`.
+  portForward = pkgs.writeShellApplication {
+    name = "agent-vm-port";
+    runtimeInputs = [ pkgs.socat ];
+    text = ''
+      direction=''${1%-*}
+      port=''${1#*-}
+      case $direction in
+      into)
+        exec socat TCP-LISTEN:"$port",bind=127.0.0.1,fork,reuseaddr \
+          VSOCK-CONNECT:2:$((${toString ports.forwardIntoGuest} + port))
+        ;;
+      out)
+        exec socat VSOCK-LISTEN:$((${toString ports.forwardOutOfGuest} + port)),fork \
+          TCP:127.0.0.1:"$port"
+        ;;
+      esac
+      echo "unknown direction: $direction" >&2
+      exit 1
+    '';
+  };
+
   setupScript = pkgs.writeShellApplication {
     name = "agent-vm-setup";
     runtimeInputs = with pkgs; [
@@ -43,6 +68,7 @@ let
       diffutils
       getent
       findutils
+      systemd
       util-linux
     ];
     text = builtins.readFile ./guest-setup.sh;
@@ -217,6 +243,16 @@ in
   systemd.services.agent-vm-ssh-agent =
     mkSocketForward "Forward the ssh-agent socket to the host" "/run/agent-vm/ssh-agent.sock"
       ports.sshAgent;
+
+  # Started by guest-setup.sh for each port forward (--port, --publish).
+  systemd.services."agent-vm-port@" = {
+    description = "Forward TCP port %i between host and guest";
+    unitConfig.DefaultDependencies = false;
+    serviceConfig = {
+      ExecStart = "${lib.getExe portForward} %i";
+      Restart = "always";
+    };
+  };
 
   # Without --ssh, the host's ssh-agent refuses logins. GitHub then works
   # via HTTPS and the GitHub token, see guest-setup.sh.

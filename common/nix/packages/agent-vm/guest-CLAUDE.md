@@ -12,7 +12,9 @@ instructions in `~/.claude/CLAUDE.md`. Where they differ, these rules win:
 - Shared directories have the same paths as on the host, e.g. `~/dev/foo`.
   To change a read-only one, ask the user to restart the VM with
   `--dir-rw PATH`.
-- The host's loopback services (`localhost` on the host) are not reachable.
+- The host's loopback services (`localhost` on the host) are not reachable,
+  except for ports the user forwarded with `--port`. They appear on
+  `127.0.0.1` in the VM.
 - SSH logins, e.g. `ssh` or `git push` via SSH, only work if the user started
   the VM with `--ssh`. Without it, Git uses HTTPS and the GitHub token for
   GitHub. Signing commits and tags always works.

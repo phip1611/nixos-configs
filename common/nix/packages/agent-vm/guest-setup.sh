@@ -113,3 +113,9 @@ fi
 if [ "$AVM_SSH" != 1 ]; then
   ln -sfn /etc/agent-vm/github-https.gitconfig /etc/gitconfig
 fi
+
+# Port forwards (--port, --publish). --no-block: this unit is still
+# starting.
+while read -r direction port; do
+  systemctl start --no-block "agent-vm-port@$direction-$port.service"
+done <"$config/forwards"
