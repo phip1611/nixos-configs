@@ -50,3 +50,12 @@ if [ -n "$AVM_HM_FILES" ]; then
   as_user cp -r --symbolic-link --no-dereference --remove-destination \
     --no-preserve=mode "$AVM_HM_FILES/." "$AVM_HOME/"
 fi
+
+# Public keys and known_hosts for SSH and commit signing. The private key
+# stays on the host.
+shopt -s nullglob
+ssh_files=("$config"/ssh/*)
+if [ ${#ssh_files[@]} -gt 0 ]; then
+  as_user mkdir -p -m 0700 "$AVM_HOME/.ssh"
+  as_user cp -f "${ssh_files[@]}" "$AVM_HOME/.ssh/"
+fi
