@@ -17,10 +17,16 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
+
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Connects to `port` in the guest.
 pub fn connect(vsock: &Path, port: u32) -> Result<UnixStream> {
     let mut stream = UnixStream::connect(vsock)?;
+    // Cloud Hypervisor may hold back the reply while the guest boots. The
+    // caller must stay responsive, e.g. to its boot timeout.
+    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     // The hybrid vsock handshake, see the module docs.
     let request = format!("CONNECT {port}\n");
     stream.write_all(request.as_bytes())?;
@@ -39,6 +45,7 @@ pub fn connect(vsock: &Path, port: u32) -> Result<UnixStream> {
             String::from_utf8_lossy(&reply)
         );
     }
+    stream.set_read_timeout(None)?;
     Ok(stream)
 }
 

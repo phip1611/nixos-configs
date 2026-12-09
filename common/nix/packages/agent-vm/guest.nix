@@ -107,6 +107,9 @@ in
   console.enable = false;
   services.nscd.enable = false;
   system.nssModules = lib.mkForce [ ];
+  systemd.services."serial-getty@hvc0".enable = false;
+  systemd.services."getty@tty1".enable = false;
+  systemd.services."autovt@".enable = false;
 
   # Turns the generic guest into this session's VM, based on the config
   # share from the host, e.g. by creating the host's user. See guest-setup.sh.
@@ -120,8 +123,6 @@ in
       StandardOutput = "journal+console";
     };
   };
-  # Until the host can connect via SSH, the console is the way in.
-  services.getty.autologinUser = "root";
 
   # The session's terminal: sshd only listens on vsock port 22, see
   # `systemd.sockets.sshd` below, and starts once per connection. It only
