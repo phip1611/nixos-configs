@@ -24,6 +24,8 @@ pub struct User {
 
 /// What the guest may use on the host, besides its shares.
 pub struct Access<'a> {
+    /// The host provides its nix-daemon proxy.
+    pub nix_daemon: bool,
     /// SSH logins via the host's ssh-agent (`--ssh`).
     pub ssh: bool,
     /// Host services reachable in the guest (`--port`).
@@ -117,6 +119,11 @@ pub fn write(
                 fs::copy(entry.path(), ssh_dir.join(&name))?;
             }
         }
+    }
+
+    if access.nix_daemon {
+        // Tells the guest to forward its nix-daemon socket to the host.
+        fs::write(dir.join("nix-daemon"), "")?;
     }
 
     // The guest side of the port forwards: direction and guest port, one

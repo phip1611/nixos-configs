@@ -17,6 +17,7 @@ let
 
   # vsock ports of host services. Must match `src/ports.rs`.
   ports = {
+    nixDaemon = 1025;
     sshAgent = 1026;
     forwardIntoGuest = 65536;
     forwardOutOfGuest = 131072;
@@ -183,6 +184,9 @@ in
   };
 
   environment.variables.SSH_AUTH_SOCK = "/run/agent-vm/ssh-agent.sock";
+  # Always use the host's daemon. Without it, Nix would quietly fall back to
+  # a private store in the VM's home and download everything again.
+  environment.variables.NIX_REMOTE = "daemon";
   # Host tools: the host user profile is linked to /etc/profiles/per-user
   # during setup, which is in PATH by default. The host system profile and
   # host cargo-installed tools come last.
@@ -223,6 +227,15 @@ in
   # Nothing waits for the network. The agent only needs it once it runs.
   systemd.network.wait-online.enable = false;
 
+  systemd.services.agent-vm-nix-daemon =
+    lib.recursiveUpdate
+      (mkSocketForward "Forward the nix-daemon socket to the host" "/nix/var/nix/daemon-socket/socket"
+        ports.nixDaemon
+      )
+      {
+        # Only if the host provides its nix-daemon proxy.
+        unitConfig.ConditionPathExists = "${configDir}/nix-daemon";
+      };
   systemd.services.agent-vm-ssh-agent =
     mkSocketForward "Forward the ssh-agent socket to the host" "/run/agent-vm/ssh-agent.sock"
       ports.sshAgent;
