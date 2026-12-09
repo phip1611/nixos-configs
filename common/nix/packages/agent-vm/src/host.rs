@@ -27,7 +27,7 @@ const MAX_NAME: usize = 24;
 
 /// Runs a shell, or ARGS as a command, in an isolated microVM.
 ///
-/// The current directory is shared read-write.
+/// The current directory, or its Git repository, is shared read-write.
 #[derive(Debug, Parser)]
 #[command(name = "agent-vm")]
 struct Cli {
@@ -68,7 +68,11 @@ pub fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
     let cwd = std::env::current_dir()?.canonicalize()?;
     // The PID stays the same in the scope: `systemd-run --scope` execs.
-    let name = format!("{}-{}", project_name(&cwd), std::process::id());
+    let name = format!(
+        "{}-{}",
+        project_name(&shares::project_dir(&cwd)),
+        std::process::id()
+    );
     vm::enter_scope(&name)?;
     // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
     // that spawned them, which must live as long as this process.
@@ -142,7 +146,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     let run_dir = &s.run_dir;
     let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
-    let hostname = format!("agent-vm-{}", project_name(&s.cwd));
+    let hostname = format!("agent-vm-{}", project_name(&shares::project_dir(&s.cwd)));
     let tags = session::write(&config_dir, &s.user, &hostname, &s.shares, &ssh_key)?;
 
     let guest =
