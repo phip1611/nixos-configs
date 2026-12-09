@@ -1,7 +1,9 @@
-# agent-vm: runs Claude Code in an isolated Cloud Hypervisor microVM.
+# agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM.
 #
-# Installs `agent-vm` with default directories, and the nix-daemon proxy
-# that lets VMs build as an untrusted user.
+# Installs a command with default directories for each enabled agent
+# (`claude-vm`, `codex-vm`, `opencode-vm`), the agents themselves from
+# nixpkgs-unstable, and the nix-daemon proxy that lets VMs build as an
+# untrusted user.
 
 {
   config,
@@ -36,10 +38,32 @@ let
       exec ${lib.getExe pkg} "''${args[@]}" "$@"
     '';
   };
+
+  # The packages of the agents. The VM uses the host's tools, so installing
+  # them on the host makes them available in the VM.
+  agents = {
+    claude = pkgs.pkgsUnstable.claude-code;
+    codex = pkgs.pkgsUnstable.codex;
+    opencode = pkgs.pkgsUnstable.opencode;
+  };
+  enabledAgents = lib.filterAttrs (agent: _: cfg.${agent}.enable) agents;
+  agentWrapper =
+    agent:
+    pkgs.writeShellApplication {
+      name = "${agent}-vm";
+      text = ''
+        exec ${lib.getExe wrapper} --agent ${agent} "$@"
+      '';
+    };
 in
 {
   options.phip1611.common.agent-vm = {
-    enable = lib.mkEnableOption "agent-vm: Claude Code in an isolated Cloud Hypervisor microVM";
+    enable = lib.mkEnableOption "agent-vm: coding agents in an isolated Cloud Hypervisor microVM";
+    claude.enable = lib.mkEnableOption "`claude-vm`: Claude Code in agent-vm" // {
+      default = true;
+    };
+    codex.enable = lib.mkEnableOption "`codex-vm`: Codex in agent-vm";
+    opencode.enable = lib.mkEnableOption "`opencode-vm`: opencode in agent-vm";
     readOnlyDirs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       description = ''
@@ -64,7 +88,9 @@ in
   config = lib.mkIf cfg.enable {
     phip1611.packages-overlay.enable = true;
 
-    environment.systemPackages = [ wrapper ];
+    # Only the agent commands: they call `agent-vm` via the wrapper.
+    environment.systemPackages =
+      lib.attrValues enabledAgents ++ map agentWrapper (lib.attrNames enabledAgents);
 
     # VMs talk to the host's nix-daemon through this proxy. It connects as a
     # dynamic user, which is not in `trusted-users`. A trusted user could,

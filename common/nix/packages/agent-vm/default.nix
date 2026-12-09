@@ -1,4 +1,4 @@
-# agent-vm: runs Claude Code in an isolated Cloud Hypervisor microVM.
+# agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM.
 {
   cloud-hypervisor,
   lib,
@@ -34,7 +34,7 @@ runCommand "agent-vm"
     nativeBuildInputs = [ makeWrapper ];
     passthru = { inherit guest unwrapped; };
     meta = {
-      description = "Run Claude Code in an isolated Cloud Hypervisor microVM";
+      description = "Run a coding agent in an isolated Cloud Hypervisor microVM";
       mainProgram = "agent-vm";
       platforms = lib.platforms.linux;
     };
