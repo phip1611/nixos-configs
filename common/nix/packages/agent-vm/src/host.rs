@@ -1,0 +1,145 @@
+//! The `agent-vm` command.
+
+use crate::vm::{Filesystem, Plan, Vm};
+use anyhow::{Context, Result};
+use clap::Parser;
+use std::fs;
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// Maximum length of the project part of a VM's name. The VM's sockets are
+/// in `$XDG_RUNTIME_DIR/agent-vm/<project>-<pid>/`, and Unix socket paths
+/// have at most 107 bytes. With 24 and `/run/user/<uid>`, the longest path
+/// has at most 80 bytes.
+const MAX_NAME: usize = 24;
+
+/// Boots an isolated microVM with its console in the terminal.
+///
+/// Log in as root, without a password. `poweroff` stops the VM.
+#[derive(Debug, Parser)]
+#[command(name = "agent-vm")]
+struct Cli {}
+
+/// Parses the command line and runs the VM.
+pub fn main() -> Result<ExitCode> {
+    Cli::parse();
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let name = format!("{}-{}", project_name(&cwd), std::process::id());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(run(name))
+}
+
+/// Prepares the run dir, runs the VM, and cleans up.
+async fn run(name: String) -> Result<ExitCode> {
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
+    let run_dir = Path::new(&runtime_dir).join("agent-vm").join(&name);
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&run_dir)?;
+    let result = run_vm(&run_dir).await;
+    let _ = fs::remove_dir_all(&run_dir);
+    result
+}
+
+/// Runs the VM until it stops.
+async fn run_vm(run_dir: &Path) -> Result<ExitCode> {
+    let guest =
+        PathBuf::from(std::env::var_os("AGENT_VM_GUEST").context("AGENT_VM_GUEST is not set")?);
+    let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
+    let filesystems = vec![Filesystem {
+        tag: "nix-store".into(),
+        dir: "/nix/store".into(),
+        socket: run_dir.join("fs-nix-store.sock"),
+        readonly: true,
+    }];
+    // SAFETY: plain syscalls.
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let plan = Plan {
+        log_dir: run_dir.to_owned(),
+        filesystems,
+        kernel: guest.join("kernel"),
+        initrd: guest.join("initrd"),
+        cmdline: format!("{} init={}/init", kernel_params.trim(), guest.display()),
+        vcpus: host_cpus(),
+        memory_mib: host_memory_mib(),
+        uid,
+        gid,
+    };
+    let status = Vm::start(plan).await?.wait().await?;
+    Ok(match status.code() {
+        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        None => signal_exit(status.signal().unwrap_or(0)),
+    })
+}
+
+/// The shell's exit code for a process killed by `signal`.
+///
+/// Shells report a process that a signal killed with the exit code 128 plus the
+/// signal number, e.g. 130 after Ctrl+C (SIGINT). agent-vm does the same when
+/// it or the process it waits for stops because of a signal, so that callers
+/// can tell an interruption from an error.
+fn signal_exit(signal: i32) -> ExitCode {
+    ExitCode::from(128 + signal as u8)
+}
+
+/// The name of a directory, usable in file names.
+fn project_name(dir: &Path) -> String {
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(MAX_NAME)
+        .collect()
+}
+
+fn host_cpus() -> u32 {
+    std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
+}
+
+/// The host's RAM, rounded down to 128 MiB. The guest doesn't see swap.
+fn host_memory_mib() -> u64 {
+    memory_mib(&fs::read_to_string("/proc/meminfo").unwrap_or_default())
+}
+
+/// `MemTotal` of `/proc/meminfo` in MiB, rounded down to 128 MiB. 4 GiB if
+/// it is missing.
+fn memory_mib(meminfo: &str) -> u64 {
+    const ALIGN_MIB: u64 = 128;
+    let kib: u64 = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+        .unwrap_or(4 * 1024 * 1024);
+    (kib / 1024) / ALIGN_MIB * ALIGN_MIB
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `MemTotal` is in KiB. 31886 MiB are rounded down to 249 * 128 MiB.
+    #[test]
+    fn memory_mib_parses_meminfo() {
+        let meminfo = "MemTotal:       32651804 kB\n\
+                       MemFree:         8123456 kB\n\
+                       MemAvailable:   20123456 kB\n";
+        assert_eq!(memory_mib(meminfo), 31_872);
+    }
+
+    #[test]
+    fn memory_mib_falls_back_to_4_gib() {
+        assert_eq!(memory_mib("MemFree: 8123456 kB\n"), 4096);
+    }
+}

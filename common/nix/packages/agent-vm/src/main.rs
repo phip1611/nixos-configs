@@ -2,5 +2,19 @@
 //!
 //! See REQUIREMENTS.md and SECURITY.md for what it does and why, and
 //! README.md for an overview of how it works.
+//!
+//! For now, `agent-vm` boots the guest, a NixOS system (`guest.nix`), with
+//! its console in the terminal (`host`, `vm`).
 
-fn main() {}
+mod host;
+mod vm;
+
+use std::process::ExitCode;
+
+/// Runs agent-vm and reports errors.
+fn main() -> ExitCode {
+    host::main().unwrap_or_else(|e| {
+        eprintln!("agent-vm: {e:#}");
+        ExitCode::FAILURE
+    })
+}

@@ -1,12 +1,14 @@
 # agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM.
 # See REQUIREMENTS.md and SECURITY.md.
 {
+  cloud-hypervisor,
   lib,
   linuxPackages_latest,
   makeWrapper,
   nixos,
   runCommand,
   rustPlatform,
+  virtiofsd,
 }:
 
 let
@@ -47,5 +49,11 @@ runCommand "agent-vm"
   # code.
   ''
     makeWrapper ${lib.getExe unwrapped} $out/bin/agent-vm \
-      --set AGENT_VM_GUEST ${guest}
+      --set AGENT_VM_GUEST ${guest} \
+      --prefix PATH : ${
+        lib.makeBinPath [
+          cloud-hypervisor
+          virtiofsd
+        ]
+      }
   ''
