@@ -20,6 +20,11 @@ const OVERFLOW_ID: u32 = 65534;
 /// (never kill) to 1000 (kill first), and children inherit it. See
 /// `oom_score_adj` in https://docs.kernel.org/filesystems/proc.html.
 const OOM_SCORE_ADJ: &str = "1000";
+/// The guest's vsock address (context ID). 0 to 2 are reserved for the
+/// hypervisor, local, and the host, see vsock(7), so 3 is the first that a
+/// guest may use. With Cloud Hypervisor's hybrid vsock, the host side is a
+/// Unix socket for each VM, so all VMs can use the same ID.
+const GUEST_CID: u32 = 3;
 
 /// Lowers the priority of this process and of all processes it starts, which
 /// inherit it: the lowest CPU priority, and the OOM killer kills it first.
@@ -39,6 +44,8 @@ pub fn lower_priority() -> Result<()> {
 
 /// Everything needed to start one VM.
 pub struct Plan {
+    /// Cloud Hypervisor's hybrid vsock socket.
+    pub vsock: PathBuf,
     /// Where the logs of Cloud Hypervisor and the helpers go.
     pub log_dir: PathBuf,
     /// One virtiofsd each.
@@ -158,6 +165,8 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         .arg("off")
         .arg("--console")
         .arg("tty")
+        .arg("--vsock")
+        .arg(format!("cid={GUEST_CID},socket={}", plan.vsock.display()))
         .arg("--fs");
     for fs in &plan.filesystems {
         cmd.arg(format!("tag={},socket={}", fs.tag, fs.socket.display()));
