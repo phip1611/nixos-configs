@@ -11,7 +11,13 @@ mount -t virtiofs -o ro config "$config"
 # shellcheck source=/dev/null
 . "$config/session.env"
 
-# The hostname tells VMs apart, e.g. in the shell prompt.
+# Claude Code names files in the shared state by PID. All VMs boot the same
+# way, so their PIDs would collide. Start each VM at a random PID instead,
+# in the range up to the kernel's maximum on 64-bit.
+echo 4194304 >/proc/sys/kernel/pid_max
+echo $((10000 + RANDOM * 64)) >/proc/sys/kernel/ns_last_pid
+
+# The hostname tells VMs apart, e.g. in Remote Control session names.
 echo "$AVM_HOSTNAME" >/proc/sys/kernel/hostname
 cp --remove-destination "$(readlink -f /etc/hosts)" /etc/hosts
 echo "127.0.0.2 $AVM_HOSTNAME" >>/etc/hosts
@@ -46,7 +52,7 @@ if [ -n "$AVM_HOST_SYSTEM" ]; then
   ln -sfn "$AVM_HOST_SYSTEM" /run/agent-vm/host-system
 fi
 
-# The host's home-manager files (dotfiles), as symlinks.
+# The host's home-manager files (dotfiles, global CLAUDE.md), as symlinks.
 # They always follow the host's current generation and replace changes made
 # in the VM.
 if [ -n "$AVM_HM_FILES" ]; then

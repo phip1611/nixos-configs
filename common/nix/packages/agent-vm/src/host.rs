@@ -30,9 +30,10 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 /// has at most 80 bytes.
 const MAX_NAME: usize = 24;
 
-/// Runs a shell, or ARGS as a command, in an isolated microVM.
+/// Runs Claude Code in an isolated microVM.
 ///
-/// The current directory, or its Git repository, is shared read-write.
+/// The current directory, or its Git repository, is shared read-write. All
+/// other arguments are passed to Claude, e.g. `agent-vm --resume`.
 #[derive(Debug, Parser)]
 #[command(name = "agent-vm")]
 struct Cli {
@@ -54,10 +55,13 @@ struct Cli {
     /// Without it, the agent only signs Git commits and tags.
     #[arg(long)]
     ssh: bool,
+    /// Start a shell instead of Claude. ARGS are run as a command instead.
+    #[arg(long)]
+    shell: bool,
     /// Show SSH details and keep the VM's logs.
     #[arg(long)]
     debug: bool,
-    /// The command to run, instead of a shell.
+    /// Arguments for Claude, or the command to run with --shell.
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     args: Vec<OsString>,
 }
@@ -329,8 +333,8 @@ fn log_tails(run_dir: &Path) -> String {
     out
 }
 
-/// Runs a shell or a command in the guest via SSH over vsock, in the
-/// current directory. Returns its exit code.
+/// Runs Claude, a shell, or a command in the guest via SSH over vsock, in
+/// the current directory. Returns its exit code.
 async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode> {
     let exe = std::env::current_exe()?;
     let proxy = format!(
@@ -341,8 +345,10 @@ async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode>
     );
     let cli = &s.cli;
     let mut remote = format!("cd -- {} && exec", quote(s.cwd.as_os_str())?);
-    if cli.args.is_empty() {
-        remote.push_str(r#" "$SHELL" -l"#);
+    match (cli.shell, cli.args.is_empty()) {
+        (false, _) => remote.push_str(" claude"),
+        (true, true) => remote.push_str(r#" "$SHELL" -l"#),
+        (true, false) => {}
     }
     for arg in &cli.args {
         remote.push(' ');
@@ -359,7 +365,7 @@ async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode>
         key.with_file_name("known_hosts").display()
     );
     // `-F /dev/null`: no user or system ssh config. The terminal's color
-    // support goes to the VM.
+    // support goes to Claude, as on the host.
     let mut cmd = Command::new("ssh");
     cmd.args(["-F", "/dev/null", "-i"]).arg(key);
     for opt in [
@@ -488,13 +494,13 @@ mod tests {
         assert_eq!(memory_mib("MemFree: 8123456 kB\n"), 4096);
     }
 
-    /// The command's own options must reach the command, not clap.
+    /// Claude's own options must reach Claude, not clap.
     #[test]
-    fn command_arguments_pass_through() {
-        let cli = Cli::try_parse_from(["agent-vm", "--dir-ro", "/a", "-x", "--flag"])
-            .expect("unknown options should be passed to the command");
+    fn claude_arguments_pass_through() {
+        let cli = Cli::try_parse_from(["agent-vm", "--dir-ro", "/a", "--resume", "-p", "hi"])
+            .expect("unknown options should be passed to Claude");
         assert_eq!(cli.ro_dirs, [PathBuf::from("/a")]);
-        assert_eq!(cli.args, ["-x", "--flag"]);
+        assert_eq!(cli.args, ["--resume", "-p", "hi"]);
     }
 
     #[test]
