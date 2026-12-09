@@ -1,17 +1,41 @@
 //! Runs the VM with Cloud Hypervisor and a virtiofsd for each share.
 
 use anyhow::{Context, Result, bail};
-use std::fs::File;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 use tokio::process::{Child, Command};
 
+/// The lowest priority, for this process and its children. Nice values range
+/// from -20 (highest) to 19 (lowest), see setpriority(2). `PRIO_MAX` is 20,
+/// one past the lowest value.
+const NICE: libc::c_int = libc::PRIO_MAX - 1;
 /// The ID that unmapped users and groups get in a user namespace, see
 /// `/proc/sys/kernel/overflowuid`. virtiofsd runs in a user namespace with
 /// only the user's IDs, so it sees files of all other owners, e.g. root in
 /// /nix/store, with this ID. `spawn_virtiofsd` shows them as root instead.
 const OVERFLOW_ID: u32 = 65534;
+/// Prefer VMs when the host runs out of memory. The value ranges from -1000
+/// (never kill) to 1000 (kill first), and children inherit it. See
+/// `oom_score_adj` in https://docs.kernel.org/filesystems/proc.html.
+const OOM_SCORE_ADJ: &str = "1000";
+
+/// Lowers the priority of this process and of all processes it starts, which
+/// inherit it: the lowest CPU priority, and the OOM killer kills it first.
+///
+/// With cgroup v2, the nice value only counts within the same cgroup, e.g. the
+/// terminal's. Under load, a VM still gets the same CPU share as the user's
+/// other apps, like a `cargo build` in the terminal.
+pub fn lower_priority() -> Result<()> {
+    // SAFETY: plain syscall. On Linux, it only changes the calling thread, so
+    // call it before other threads start. They inherit the value.
+    if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, NICE) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("cannot lower the CPU priority");
+    }
+    fs::write("/proc/self/oom_score_adj", OOM_SCORE_ADJ)?;
+    Ok(())
+}
 
 /// Everything needed to start one VM.
 pub struct Plan {

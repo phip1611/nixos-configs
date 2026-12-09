@@ -1,6 +1,6 @@
 //! The `agent-vm` command.
 
-use crate::vm::{Filesystem, Plan, Vm};
+use crate::vm::{self, Filesystem, Plan, Vm};
 use anyhow::{Context, Result};
 use clap::Parser;
 use std::fs;
@@ -23,11 +23,12 @@ const MAX_NAME: usize = 24;
 #[command(name = "agent-vm")]
 struct Cli {}
 
-/// Parses the command line and runs the VM.
+/// Parses the command line, lowers the priority, and runs the VM.
 pub fn main() -> Result<ExitCode> {
     Cli::parse();
     let cwd = std::env::current_dir()?.canonicalize()?;
     let name = format!("{}-{}", project_name(&cwd), std::process::id());
+    vm::lower_priority()?;
     // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
     // that spawned them, which must live as long as this process.
     let rt = tokio::runtime::Builder::new_current_thread()
