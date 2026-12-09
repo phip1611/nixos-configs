@@ -51,12 +51,32 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
         state_home,
         cwd,
     } = *inputs;
+    // Secrets, and code that the host runs. Never shared by the user.
+    let protected = [
+        home.join(".cargo"),
+        home.join(".claude"),
+        home.join(".config/gh"),
+        home.join(".gnupg"),
+        home.join(".local/share/keyrings"),
+        home.join(".rustup"),
+        home.join(".ssh"),
+        state_home.to_owned(),
+    ];
     let check = |path: &Path| -> Result<PathBuf> {
         let path = path
             .canonicalize()
             .with_context(|| format!("cannot share {}", path.display()))?;
         if !path.is_dir() {
             bail!("cannot share {}: not a directory", path.display());
+        }
+        for p in &protected {
+            if path.starts_with(p) || p.starts_with(&path) {
+                bail!(
+                    "refusing to share {}: it contains or lies inside {}",
+                    path.display(),
+                    p.display()
+                );
+            }
         }
         Ok(path)
     };
