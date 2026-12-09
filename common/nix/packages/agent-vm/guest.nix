@@ -183,6 +183,18 @@ in
   };
 
   networking.hostName = "agent-vm";
+  # passt on the host provides the network, including DHCP.
+  networking.useNetworkd = true;
+  networking.useDHCP = false;
+  systemd.network.networks."10-passt" = {
+    matchConfig.Type = "ether";
+    networkConfig.DHCP = "yes";
+    # passt offers MTU 65520, which makes traffic between the VM and the host
+    # several times faster. networkd ignores it by default.
+    dhcpV4Config.UseMTU = true;
+  };
+  # Nothing waits for the network. The agent only needs it once it runs.
+  systemd.network.wait-online.enable = false;
 
   # Like on the host: builds and file watchers need many open files.
   systemd.settings.Manager.DefaultLimitNOFILE = "524288";

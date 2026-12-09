@@ -1,4 +1,5 @@
-//! Runs the VM with Cloud Hypervisor and a virtiofsd for each share.
+//! Runs the VM with Cloud Hypervisor, a virtiofsd for each share, and passt for
+//! the network.
 
 use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
@@ -55,6 +56,8 @@ pub struct Plan {
     pub log_dir: PathBuf,
     /// One virtiofsd each.
     pub filesystems: Vec<Filesystem>,
+    /// vhost-user socket of passt.
+    pub net_socket: PathBuf,
     /// The guest's kernel.
     pub kernel: PathBuf,
     /// The guest's initrd.
@@ -92,17 +95,18 @@ pub struct Filesystem {
 /// A running VM. Its processes die with the host process.
 pub struct Vm {
     cloud_hypervisor: Child,
-    /// One virtiofsd per share.
+    /// passt and one virtiofsd per share.
     _helpers: Vec<Child>,
 }
 
 impl Vm {
-    /// Starts one virtiofsd per share, and then Cloud Hypervisor.
+    /// Starts one virtiofsd per share, passt, and then Cloud Hypervisor.
     pub async fn start(plan: Plan) -> Result<Self> {
-        let mut helpers = Vec::new();
+        let mut helpers = vec![spawn_passt(&plan)?];
         for fs in &plan.filesystems {
             helpers.push(spawn_virtiofsd(&plan, fs)?);
         }
+        wait_for_socket(&plan.net_socket).await?;
         for fs in &plan.filesystems {
             wait_for_socket(&fs.socket).await?;
         }
@@ -117,10 +121,21 @@ impl Vm {
         Ok(self.cloud_hypervisor.try_wait()?)
     }
 
-    /// Stops the VM. virtiofsd exits with it.
+    /// Stops the VM. virtiofsd and passt exit with it.
     pub async fn stop(mut self) {
         let _ = self.cloud_hypervisor.kill().await;
     }
+}
+
+/// The VM's network: like the host's, but without access to the host's
+/// loopback services (`--no-map-gw`).
+fn spawn_passt(plan: &Plan) -> Result<Child> {
+    let mut cmd = Command::new("passt");
+    cmd.args(["--vhost-user", "--foreground", "--quiet", "--one-off"])
+        .arg("--no-map-gw")
+        .arg("--socket")
+        .arg(&plan.net_socket);
+    spawn(cmd, &plan.log_dir.join("passt.log"))
 }
 
 /// Starts an unprivileged, sandboxed virtiofsd for one share.
@@ -186,6 +201,11 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
             true => format!("file={}", plan.log_dir.join(CONSOLE_LOG).display()),
             false => "off".into(),
         })
+        .arg("--net")
+        .arg(format!(
+            "vhost_user=true,socket={},vhost_mode=client",
+            plan.net_socket.display()
+        ))
         .arg("--vsock")
         .arg(format!("cid={GUEST_CID},socket={}", plan.vsock.display()))
         .arg("--fs");

@@ -8,6 +8,7 @@
   makeWrapper,
   nixos,
   openssh,
+  passt,
   runCommand,
   rustPlatform,
   virtiofsd,
@@ -58,6 +59,7 @@ runCommand "agent-vm"
         lib.makeBinPath [
           cloud-hypervisor
           openssh
+          passt
           virtiofsd
         ]
       }
