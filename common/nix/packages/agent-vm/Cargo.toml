@@ -4,3 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Run Claude Code in an isolated Cloud Hypervisor microVM"
 publish = false
+
+[dependencies]
+anyhow = { version = "1", default-features = false, features = ["std"] }
+clap = { version = "4", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
