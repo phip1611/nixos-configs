@@ -6,7 +6,7 @@ use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{ports, vsock};
 use anyhow::{Context, Result, bail};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::IsTerminal;
@@ -32,12 +32,16 @@ const SSH_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 /// has at most 80 bytes.
 const MAX_NAME: usize = 24;
 
-/// Runs a shell, or ARGS as a command, in an isolated microVM.
+/// Runs a coding agent in an isolated microVM.
 ///
-/// The current directory, or its Git repository, is shared read-write.
+/// The current directory, or its Git repository, is shared read-write. All
+/// other arguments are passed to the agent, e.g. `agent-vm --agent claude --resume`.
 #[derive(Debug, Parser)]
 #[command(name = "agent-vm")]
 struct Cli {
+    /// The agent to run.
+    #[arg(long, value_enum)]
+    agent: Agent,
     /// Also share PATH read-only. Can be repeated.
     #[arg(long = "dir-ro", value_name = "PATH")]
     ro_dirs: Vec<PathBuf>,
@@ -48,12 +52,31 @@ struct Cli {
     /// Without it, the agent only signs Git commits and tags.
     #[arg(long)]
     ssh: bool,
+    /// Start a shell instead of the agent. ARGS are run as a command instead.
+    #[arg(long)]
+    shell: bool,
     /// Show SSH details and keep the VM's logs.
     #[arg(long)]
     debug: bool,
-    /// The command to run, instead of a shell.
+    /// Arguments for the agent, or the command to run with --shell.
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     args: Vec<OsString>,
+}
+
+/// The supported agents. Like all tools, they come from the host.
+#[derive(Clone, Copy, Debug, PartialEq, ValueEnum)]
+enum Agent {
+    /// Anthropic's Claude Code.
+    Claude,
+}
+
+impl Agent {
+    /// The agent's command.
+    fn command(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+        }
+    }
 }
 
 /// Everything about one session.
@@ -78,6 +101,12 @@ struct Session {
 /// Parses the command line, lowers the priority, and runs the session.
 pub fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
+    // The guest's PATH has the host user's tools, see `guest.nix`. Fail
+    // before the VM boots.
+    let agent = cli.agent.command();
+    if !cli.shell && !in_path(agent) {
+        bail!("{agent} is not installed on the host, but the VM uses the host's tools");
+    }
     let cwd = std::env::current_dir()?.canonicalize()?;
     let name = format!(
         "{}-{}",
@@ -306,8 +335,8 @@ fn log_tails(run_dir: &Path) -> String {
     out
 }
 
-/// Runs a shell or a command in the guest via SSH over vsock, in the
-/// current directory. Returns its exit code.
+/// Runs the agent, a shell, or a command in the guest via SSH over vsock, in
+/// the current directory. Returns its exit code.
 async fn run_ssh(
     session: &Session,
     key: &Path,
@@ -323,8 +352,13 @@ async fn run_ssh(
     );
     // Start in the shared cwd, same path as on the host, without an extra shell.
     let mut remote = format!("cd -- {} && exec", quote(session.cwd.as_os_str())?);
-    if session.cli.args.is_empty() {
-        remote.push_str(r#" "$SHELL" -l"#);
+    match (session.cli.shell, session.cli.args.is_empty()) {
+        (false, _) => {
+            remote.push(' ');
+            remote.push_str(session.cli.agent.command());
+        }
+        (true, true) => remote.push_str(r#" "$SHELL" -l"#),
+        (true, false) => {}
     }
     for arg in &session.cli.args {
         remote.push(' ');
@@ -341,7 +375,7 @@ async fn run_ssh(
         key.with_file_name("known_hosts").display()
     );
     // `-F /dev/null`: no user or system ssh config. The terminal's color
-    // support goes to the VM.
+    // support goes to the agent, as on the host.
     let mut cmd = Command::new("ssh");
     cmd.args(["-F", "/dev/null", "-i"]).arg(key);
     for opt in [
@@ -446,6 +480,12 @@ fn current_user() -> Result<User> {
     })
 }
 
+/// Whether `command` is in the host's PATH.
+fn in_path(command: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(command).is_file()))
+}
+
 /// Shows paths in the home directory as `~/...`.
 fn tilde(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
@@ -510,12 +550,14 @@ mod tests {
         assert_eq!(memory_mib("MemFree: 8123456 kB\n"), 4096);
     }
 
-    /// The command's own options must reach the command, not clap.
+    /// The agent's own options must reach the agent, not clap.
     #[test]
-    fn command_arguments_pass_through() {
-        let cli = Cli::try_parse_from(["agent-vm", "--dir-ro", "/a", "-x", "--flag"])
-            .expect("unknown options should be passed to the command");
+    fn agent_arguments_pass_through() {
+        let cli = Cli::try_parse_from([
+            "agent-vm", "--agent", "claude", "--dir-ro", "/a", "--resume", "-p", "hi",
+        ])
+        .expect("unknown options should be passed to the agent");
         assert_eq!(cli.ro_dirs, [PathBuf::from("/a")]);
-        assert_eq!(cli.args, ["-x", "--flag"]);
+        assert_eq!(cli.args, ["--resume", "-p", "hi"]);
     }
 }

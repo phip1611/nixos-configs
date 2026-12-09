@@ -269,4 +269,10 @@ in
       AccuracySec = "5s";
     };
   };
+
+  # VM-specific instructions for the agents, in addition to the user's.
+  # Claude Code reads this managed file first, then ~/.claude/CLAUDE.md, then
+  # the project's CLAUDE.md files. It joins them without precedence, so the
+  # file itself says that its rules win.
+  environment.etc."claude-code/CLAUDE.md".source = ./guest-AGENTS.md;
 }
