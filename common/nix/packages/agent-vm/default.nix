@@ -2,6 +2,7 @@
 # See REQUIREMENTS.md and SECURITY.md.
 {
   cloud-hypervisor,
+  git,
   lib,
   linuxPackages_latest,
   makeWrapper,
@@ -25,6 +26,8 @@ let
       ];
     };
     cargoLock.lockFile = ./Cargo.lock;
+    # The tests of `shares.rs` create Git repositories.
+    nativeCheckInputs = [ git ];
     meta.mainProgram = "agent-vm";
   };
 
