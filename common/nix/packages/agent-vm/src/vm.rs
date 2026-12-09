@@ -150,6 +150,10 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         // when the guest uses them.
         .arg("--memory")
         .arg(format!("size={}M,shared=on", plan.memory_mib))
+        // Free page reporting gives memory that the guest freed back to the
+        // host.
+        .arg("--balloon")
+        .arg("size=0,free_page_reporting=on")
         .arg("--serial")
         .arg("off")
         .arg("--console")

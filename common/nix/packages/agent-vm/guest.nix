@@ -20,6 +20,7 @@
   boot.loader.grub.enable = false;
   boot.initrd.availableKernelModules = [ "virtio_pci" ];
   boot.initrd.kernelModules = [ "virtiofs" ];
+  boot.kernelModules = [ "virtio_balloon" ];
   # We use virtio-console instead of a serial port for performance reasons.
   boot.kernelParams = [ "console=hvc0" ];
 
