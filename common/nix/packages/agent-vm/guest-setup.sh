@@ -14,15 +14,12 @@ getent group "$AVM_GID" >/dev/null || echo "avm:x:$AVM_GID:" >>/etc/group
 echo "$AVM_USER:x:$AVM_UID:$AVM_GID::$AVM_HOME:/run/current-system/sw/bin/zsh" >>/etc/passwd
 echo "$AVM_USER:*:1::::::" >>/etc/shadow
 
-# The home directory, on the guest's tmpfs.
-install -d -m 0700 -o "$AVM_UID" -g "$AVM_GID" "$AVM_HOME"
-
 as_user() {
   setpriv --reuid="$AVM_UID" --regid="$AVM_GID" --clear-groups "$@"
 }
 
-# Shared directories, parents first. Mount points are created as the user
-# if possible, so that new directories in the home belong to the user.
+# Shared directories, parents first. Mount points inside a share must be
+# created as the user, as the host only allows the user's own UID there.
 while IFS=$'\t' read -r tag mode path; do
   if [ ! -d "$path" ]; then
     as_user mkdir -p "$path" 2>/dev/null || mkdir -p "$path"
