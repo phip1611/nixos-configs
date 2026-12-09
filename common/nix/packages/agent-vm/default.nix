@@ -1,10 +1,12 @@
 # agent-vm: runs Claude Code in an isolated Cloud Hypervisor microVM.
 {
+  cloud-hypervisor,
   lib,
   makeWrapper,
   nixos,
   runCommand,
   rustPlatform,
+  virtiofsd,
 }:
 
 let
@@ -37,5 +39,11 @@ runCommand "agent-vm"
   }
   ''
     makeWrapper ${lib.getExe unwrapped} $out/bin/agent-vm \
-      --set AGENT_VM_GUEST ${guest}
+      --set AGENT_VM_GUEST ${guest} \
+      --prefix PATH : ${
+        lib.makeBinPath [
+          cloud-hypervisor
+          virtiofsd
+        ]
+      }
   ''
