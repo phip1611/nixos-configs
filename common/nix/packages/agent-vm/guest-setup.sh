@@ -25,6 +25,8 @@ getent group "$AVM_GID" >/dev/null || echo "avm:x:$AVM_GID:" >>/etc/group
 echo "$AVM_USER:x:$AVM_UID:$AVM_GID::$AVM_HOME:/run/current-system/sw/bin/zsh" >>/etc/passwd
 echo "$AVM_USER:*:1::::::" >>/etc/shadow
 
+install -d -m 0700 -o "$AVM_UID" -g "$AVM_GID" "/run/user/$AVM_UID"
+
 as_user() {
   setpriv --reuid="$AVM_UID" --regid="$AVM_GID" --clear-groups "$@"
 }
@@ -85,6 +87,10 @@ if [ -d /run/agent-vm/host-sessions ]; then
       done
   '
 fi
+
+# sshd starts before systemd-tmpfiles, so create its privilege separation
+# directory here.
+install -d -m 0555 /var/empty
 
 mkdir -p /etc/nix
 for file in nix.conf registry.json; do
