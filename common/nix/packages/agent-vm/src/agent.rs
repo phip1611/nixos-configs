@@ -1,11 +1,12 @@
 //! ssh-agent proxy for the VM.
 //!
 //! The VM may list keys and request signatures. Everything else, e.g.
-//! adding or removing keys, is refused. The private key never leaves the
-//! host's agent.
+//! adding or removing keys, is refused. Each signature is logged to the
+//! user's journal. The private key never leaves the host's agent.
 //!
 //! Protocol: <https://datatracker.ietf.org/doc/html/draft-miller-ssh-agent>
 
+use crate::journal;
 use anyhow::{Result, bail};
 use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -22,8 +23,8 @@ const SESSION_BIND: &[u8] = b"session-bind@openssh.com";
 const MAX_MESSAGE: usize = 256 * 1024;
 
 /// Serves one connection from the guest: forwards allowed requests to the
-/// host's agent at `upstream`.
-pub async fn handle(mut guest: UnixStream, upstream: &Path) -> Result<()> {
+/// host's agent at `upstream`, and logs each signature.
+pub async fn handle(vm: String, mut guest: UnixStream, upstream: &Path) -> Result<()> {
     let mut agent = UnixStream::connect(upstream).await?;
     loop {
         let Some(msg) = read_message(&mut guest).await? else {
@@ -31,7 +32,10 @@ pub async fn handle(mut guest: UnixStream, upstream: &Path) -> Result<()> {
         };
         let allowed = match msg.first() {
             Some(&SSH_AGENTC_REQUEST_IDENTITIES) => true,
-            Some(&SSH_AGENTC_SIGN_REQUEST) => true,
+            Some(&SSH_AGENTC_SIGN_REQUEST) => {
+                journal::log(&vm, "ssh-agent signature");
+                true
+            }
             Some(&SSH_AGENTC_EXTENSION) => Reader(&msg[1..]).string() == Some(SESSION_BIND),
             _ => false,
         };
