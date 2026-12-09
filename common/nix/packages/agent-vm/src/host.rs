@@ -127,7 +127,14 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
     let run_dir = &session.run_dir;
     let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
-    let tags = session::write(&config_dir, &session.user, &session.shares, &ssh_key)?;
+    let hostname = format!("agent-vm-{}", project_name(&session.cwd));
+    let tags = session::write(
+        &config_dir,
+        &session.user,
+        &hostname,
+        &session.shares,
+        &ssh_key,
+    )?;
 
     let guest =
         PathBuf::from(std::env::var_os("AGENT_VM_GUEST").context("AGENT_VM_GUEST is not set")?);
@@ -257,13 +264,15 @@ async fn run_ssh(
         "UserKnownHostsFile={}",
         key.with_file_name("known_hosts").display()
     );
-    // `-F /dev/null`: no user or system ssh config.
+    // `-F /dev/null`: no user or system ssh config. The terminal's color
+    // support goes to the VM.
     let mut cmd = Command::new("ssh");
     cmd.args(["-F", "/dev/null", "-i"]).arg(key);
     for opt in [
         log_level,
         "IdentityAgent=none",
         "StrictHostKeyChecking=yes",
+        "SendEnv=COLORTERM",
         &known_hosts,
         &proxy,
         "ProxyUseFdpass=yes",
@@ -361,7 +370,7 @@ fn current_user() -> Result<User> {
     })
 }
 
-/// The name of a directory, usable in file names.
+/// The name of a directory, usable in host and unit names.
 fn project_name(dir: &Path) -> String {
     dir.file_name()
         .map(|n| n.to_string_lossy().into_owned())
