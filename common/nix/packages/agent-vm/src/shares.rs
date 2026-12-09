@@ -27,13 +27,22 @@ impl Share {
 
 /// What `plan()` derives the shares from.
 pub struct Inputs<'a> {
+    /// The user's home directory on the host.
+    pub home: &'a Path,
+    /// The host directory behind the guest's home directory. It keeps
+    /// the guest's home across VMs.
+    pub state_home: &'a Path,
     /// The directory that agent-vm runs in: the current project.
     pub cwd: &'a Path,
 }
 
 /// Returns all shares, parents before children.
 pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
-    let Inputs { cwd } = *inputs;
+    let Inputs {
+        home,
+        state_home,
+        cwd,
+    } = *inputs;
     let check = |path: &Path| -> Result<PathBuf> {
         let path = path
             .canonicalize()
@@ -44,7 +53,14 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
         Ok(path)
     };
 
-    let mut shares = vec![Share::same_path(check(cwd)?, true)];
+    let mut shares = vec![
+        Share {
+            host: state_home.to_owned(),
+            guest: home.to_owned(),
+            writable: true,
+        },
+        Share::same_path(check(cwd)?, true),
+    ];
 
     // Parents first, so that children are mounted on top of them.
     shares.sort_by_key(|s| s.guest.components().count());
