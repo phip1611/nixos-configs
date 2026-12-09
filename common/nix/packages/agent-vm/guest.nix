@@ -20,6 +20,7 @@
   boot.loader.grub.enable = false;
   boot.initrd.availableKernelModules = [ "virtio_pci" ];
   boot.initrd.kernelModules = [ "virtiofs" ];
+  boot.kernelModules = [ "virtio_balloon" ];
   # virtio-console: an emulated serial port is slow and delays boot.
   boot.kernelParams = [ "console=hvc0" ];
 
