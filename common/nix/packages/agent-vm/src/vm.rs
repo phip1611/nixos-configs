@@ -1,5 +1,5 @@
 //! Runs the VM: one virtiofsd per share, passt for the network, Cloud
-//! Hypervisor, and the host service for the guest's ssh-agent.
+//! Hypervisor, and the host services for the guest (ssh-agent, nix-daemon).
 
 use crate::{agent, journal, ports, vsock};
 use anyhow::{Context, Result, bail};
@@ -41,6 +41,8 @@ pub struct Plan {
     pub ssh_auth_sock: Option<PathBuf>,
     /// The user's `known_hosts`, to log which host a login is for.
     pub known_hosts: PathBuf,
+    /// The nix-daemon proxy of the NixOS module. None if it has none.
+    pub nix_daemon_socket: Option<PathBuf>,
     /// Write the guest's console to `log_dir`.
     pub console_log: bool,
 }
@@ -69,6 +71,9 @@ impl Vm {
     pub async fn start(plan: Plan) -> Result<Self> {
         if let Some(upstream) = &plan.ssh_auth_sock {
             serve_ssh_agent(&plan, upstream.clone())?;
+        }
+        if let Some(nix) = &plan.nix_daemon_socket {
+            std::os::unix::fs::symlink(nix, vsock::listener_path(&plan.vsock, ports::NIX_DAEMON))?;
         }
 
         let mut helpers = vec![spawn_passt(&plan)?];
