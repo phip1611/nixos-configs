@@ -1,5 +1,6 @@
 //! The `agent-vm` command.
 
+use crate::banner::Banner;
 use crate::session::{self, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
@@ -61,7 +62,7 @@ struct Session {
     cwd: PathBuf,
     /// The host directories that the guest mounts.
     shares: Vec<Share>,
-    /// When agent-vm started, for the boot time.
+    /// When agent-vm started, for the banner and the boot time.
     start: Instant,
 }
 
@@ -195,16 +196,33 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         console_log: session.cli.debug,
     };
 
+    let banner = Banner::new(
+        session.start,
+        format!("{} CPUs · {} GiB", plan.vcpus, plan.memory_mib / 1024),
+    );
+    let writable: Vec<_> = session
+        .shares
+        .iter()
+        .filter(|sh| {
+            sh.writable && sh.host == sh.guest && sh.guest != Path::new(shares::SHARED_TMP)
+        })
+        .map(|sh| tilde(&sh.guest, &session.user.home))
+        .collect();
     // A signal during boot drops the VM, which kills all its processes.
     let boot = async {
         let mut vm = Vm::start(plan).await?;
-        wait_until_ready(&mut vm, &vsock_path, run_dir).await?;
+        wait_until_ready(&mut vm, &vsock_path, run_dir, &banner).await?;
         anyhow::Ok(vm)
     };
     let vm = tokio::select! {
-        vm = boot => vm?,
-        signal = signals.recv() => return Ok(signal_exit(signal)),
+        vm = boot => vm,
+        signal = signals.recv() => {
+            banner.clear();
+            return Ok(signal_exit(signal));
+        }
     };
+    let vm = vm.inspect_err(|_| banner.clear())?;
+    banner.ready(&writable.join(", "));
     if session.cli.debug {
         eprintln!("agent-vm: ready after {:?}", session.start.elapsed());
     }
@@ -215,9 +233,15 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
 
 /// Waits until the guest's sshd accepts vsock connections. Fails if the VM
 /// stops or doesn't boot in time.
-async fn wait_until_ready(vm: &mut Vm, vsock_path: &Path, run_dir: &Path) -> Result<()> {
+async fn wait_until_ready(
+    vm: &mut Vm,
+    vsock_path: &Path,
+    run_dir: &Path,
+    banner: &Banner,
+) -> Result<()> {
     let deadline = Instant::now() + BOOT_TIMEOUT;
     loop {
+        banner.tick();
         if let Some(status) = vm.try_wait()? {
             bail!(
                 "the VM stopped during boot ({status})\n{}",
@@ -387,6 +411,14 @@ fn current_user() -> Result<User> {
         gid,
         home,
     })
+}
+
+/// Shows paths in the home directory as `~/...`.
+fn tilde(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
 }
 
 /// The name of a directory, usable in host and unit names.
