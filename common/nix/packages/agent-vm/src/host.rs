@@ -1,6 +1,6 @@
 //! The `agent-vm` command.
 
-use crate::vm::{Filesystem, Plan, Vm};
+use crate::vm::{self, Filesystem, Plan, Vm};
 use anyhow::{Context, Result};
 use clap::Parser;
 use std::fs;
@@ -23,11 +23,13 @@ const MAX_NAME: usize = 24;
 #[command(name = "agent-vm")]
 struct Cli {}
 
-/// Parses the command line and runs the VM.
+/// Parses the command line, moves into the VM's scope, and runs the VM.
 pub fn main() -> Result<ExitCode> {
     Cli::parse();
     let cwd = std::env::current_dir()?.canonicalize()?;
+    // The PID stays the same in the scope: `systemd-run --scope` execs.
     let name = format!("{}-{}", project_name(&cwd), std::process::id());
+    vm::enter_scope(&name)?;
     // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
     // that spawned them, which must live as long as this process.
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -102,7 +104,7 @@ fn signal_exit(signal: i32) -> ExitCode {
     ExitCode::from(128 + signal as u8)
 }
 
-/// The name of a directory, usable in file names.
+/// The name of a directory, usable in file and unit names.
 fn project_name(dir: &Path) -> String {
     dir.file_name()
         .map(|n| n.to_string_lossy().into_owned())
