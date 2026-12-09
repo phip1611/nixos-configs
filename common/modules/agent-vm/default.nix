@@ -75,6 +75,16 @@ in
         "Downloads"
       ];
     };
+    userfaultfd = lib.mkOption {
+      type = lib.types.bool;
+      description = ''
+        Allow userfaultfd for unprivileged processes, e.g. for Cloud
+        Hypervisor's on-demand snapshot restore via `host-vm`. This applies
+        to the whole host. It makes it easier to exploit races in the
+        kernel.
+      '';
+      default = true;
+    };
     readWriteDirs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       description = ''
@@ -87,6 +97,8 @@ in
 
   config = lib.mkIf cfg.enable {
     phip1611.packages-overlay.enable = true;
+
+    boot.kernel.sysctl."vm.unprivileged_userfaultfd" = lib.mkIf cfg.userfaultfd 1;
 
     # Only the agent commands: they call `agent-vm` via the wrapper.
     environment.systemPackages =

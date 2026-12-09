@@ -6,6 +6,7 @@
 # share that the host prepares for each VM. Thus, one guest closure serves all
 # users and sessions.
 {
+  agentVm,
   lib,
   pkgs,
   modulesPath,
@@ -174,6 +175,13 @@ in
       . ${configDir}/profile.env
     fi
   '';
+
+  # Runs VMs on the host instead of nested in this VM, see `src/host_vm.rs`.
+  environment.systemPackages = [
+    (pkgs.writeShellScriptBin "host-vm" ''
+      exec ${lib.getExe agentVm} __host-vm "$@"
+    '')
+  ];
 
   # VM-specific instructions for the agents, in addition to the user's.
   environment.etc."claude-code/CLAUDE.md".source = ./guest-AGENTS.md;

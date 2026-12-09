@@ -1,5 +1,6 @@
 # agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM.
 {
+  bubblewrap,
   cloud-hypervisor,
   lib,
   makeWrapper,
@@ -27,7 +28,12 @@ let
     meta.mainProgram = "agent-vm";
   };
 
-  guest = (nixos { imports = [ ./guest.nix ]; }).config.system.build.toplevel;
+  guest =
+    (nixos {
+      imports = [ ./guest.nix ];
+      # For `host-vm` in the guest.
+      _module.args.agentVm = unwrapped;
+    }).config.system.build.toplevel;
 in
 runCommand "agent-vm"
   {
@@ -44,6 +50,7 @@ runCommand "agent-vm"
       --set AGENT_VM_GUEST ${guest} \
       --prefix PATH : ${
         lib.makeBinPath [
+          bubblewrap
           cloud-hypervisor
           openssh
           passt

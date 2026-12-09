@@ -2,6 +2,7 @@
 
 use crate::banner::Banner;
 use crate::forward::{self, Forward};
+use crate::host_vm::Sandbox;
 use crate::session::{self, Access, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
@@ -257,6 +258,10 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         nix_daemon_socket,
         forward_into_guest: s.cli.forward_into_guest.clone(),
         forward_out_of_guest: s.cli.forward_out_of_guest.clone(),
+        sandbox: Sandbox {
+            shares: s.shares.clone(),
+            links: sandbox_links(&guest, &s.user),
+        },
         console_log: s.cli.debug,
     };
 
@@ -441,6 +446,23 @@ fn current_user() -> Result<User> {
         gid,
         home,
     })
+}
+
+/// The symlinks that the guest's PATH needs: its own system, and the host
+/// user's profile and system, see `guest-setup.sh`.
+fn sandbox_links(guest: &Path, user: &User) -> Vec<(PathBuf, PathBuf)> {
+    let profile = PathBuf::from(format!("/etc/profiles/per-user/{}", user.name));
+    [
+        (guest.canonicalize().ok(), "/run/current-system".into()),
+        (profile.canonicalize().ok(), profile),
+        (
+            fs::canonicalize("/run/current-system").ok(),
+            "/run/agent-vm/host-system".into(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(target, link)| Some((target?, link)))
+    .collect()
 }
 
 /// Whether `command` is in the host's PATH.

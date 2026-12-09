@@ -3,6 +3,7 @@
 //! port forwards).
 
 use crate::forward::{self, Forward};
+use crate::host_vm::{self, Sandbox};
 use crate::{agent, journal, ports, vsock};
 use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
@@ -82,6 +83,8 @@ pub struct Plan {
     pub forward_into_guest: Vec<Forward>,
     /// Guest services reachable on the host (`--publish`).
     pub forward_out_of_guest: Vec<Forward>,
+    /// What the sandbox of `host-vm` sees, see `host_vm.rs`.
+    pub sandbox: Sandbox,
     /// Write the guest's console to `log_dir`.
     pub console_log: bool,
 }
@@ -106,7 +109,7 @@ pub struct Vm {
 
 impl Vm {
     /// Starts the host services for the guest (ssh-agent, nix-daemon, port
-    /// forwards), one virtiofsd per share, passt, and then Cloud
+    /// forwards, `host-vm`), one virtiofsd per share, passt, and then Cloud
     /// Hypervisor.
     pub async fn start(plan: Plan) -> Result<Self> {
         if let Some(upstream) = &plan.ssh_auth_sock {
@@ -121,6 +124,7 @@ impl Vm {
         for &f in &plan.forward_out_of_guest {
             forward::serve_out_of_guest(&plan.name, &plan.vsock, f).await?;
         }
+        host_vm::serve(&plan.name, &plan.vsock, plan.sandbox.clone())?;
 
         let mut helpers = vec![spawn_passt(&plan)?];
         for fs in &plan.filesystems {
