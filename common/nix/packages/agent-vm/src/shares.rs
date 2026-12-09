@@ -42,6 +42,10 @@ pub struct Inputs<'a> {
     pub state_home: &'a Path,
     /// The directory that agent-vm runs in: the current project.
     pub cwd: &'a Path,
+    /// Additional read-only directories (`--dir-ro`).
+    pub ro_dirs: &'a [PathBuf],
+    /// Additional writable directories (`--dir-rw`).
+    pub rw_dirs: &'a [PathBuf],
 }
 
 /// Returns all shares, parents before children.
@@ -50,6 +54,8 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
         home,
         state_home,
         cwd,
+        ro_dirs,
+        rw_dirs,
     } = *inputs;
     // Secrets, and code that the host runs. Never shared by the user.
     let protected = [
@@ -81,15 +87,33 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
         Ok(path)
     };
 
-    let mut shares = vec![
-        Share {
+    // The guest's home and the user's directories, writable ones first:
+    // `add_unless_covered()` skips read-only ones inside them.
+    let mut shares = {
+        // Writable: the current directory and --dir-rw.
+        let mut writable = vec![check(cwd)?];
+        for dir in rw_dirs {
+            writable.push(check(dir)?);
+        }
+        let read_only = ro_dirs
+            .iter()
+            .map(|d| check(d))
+            .collect::<Result<Vec<_>>>()?;
+
+        let mut shares = vec![Share {
             host: state_home.to_owned(),
             guest: home.to_owned(),
             writable: true,
             rarely_changes: false,
-        },
-        Share::same_path(check(cwd)?, true),
-    ];
+        }];
+        for dir in writable {
+            add_unless_covered(&mut shares, dir, true);
+        }
+        for dir in read_only {
+            add_unless_covered(&mut shares, dir, false);
+        }
+        shares
+    };
 
     // Host toolchains, read-only because the host runs code from them.
     let rustup = home.join(".rustup");
@@ -112,4 +136,33 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
     // Parents first, so that children are mounted on top of them.
     shares.sort_by_key(|s| s.guest.components().count());
     Ok(shares)
+}
+
+/// Adds `dir` unless a share already makes it at least as accessible.
+fn add_unless_covered(shares: &mut Vec<Share>, dir: PathBuf, writable: bool) {
+    let covered = shares
+        .iter()
+        .any(|s| s.host == s.guest && dir.starts_with(&s.guest) && (s.writable || !writable));
+    if !covered {
+        shares.push(Share::same_path(dir, writable));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covered_shares_are_skipped() {
+        let mut shares = vec![Share::same_path("/a".into(), false)];
+        add_unless_covered(&mut shares, "/a/b".into(), false);
+        add_unless_covered(&mut shares, "/a/c".into(), true);
+        assert_eq!(
+            shares,
+            [
+                Share::same_path("/a".into(), false),
+                Share::same_path("/a/c".into(), true)
+            ]
+        );
+    }
 }
