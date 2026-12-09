@@ -1,6 +1,8 @@
 //! agent-vm: runs a coding agent (Claude Code, Codex, or opencode) in an
 //! isolated Cloud Hypervisor microVM.
 //!
+//! See REQUIREMENTS.md and SECURITY.md for what it does and why.
+//!
 //! On the host, `agent-vm`:
 //!
 //! 1. plans the shares (`shares`) and writes the guest's per-VM config

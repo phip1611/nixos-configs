@@ -1,4 +1,5 @@
 # agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM.
+# See REQUIREMENTS.md and SECURITY.md.
 {
   bash,
   bubblewrap,
