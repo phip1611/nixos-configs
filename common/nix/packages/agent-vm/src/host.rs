@@ -1,7 +1,7 @@
 //! The `agent-vm` command.
 
 use crate::banner::Banner;
-use crate::session::{self, User};
+use crate::session::{self, Access, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{ports, vsock};
@@ -41,6 +41,10 @@ struct Cli {
     /// Also share PATH read-write. Can be repeated.
     #[arg(long = "dir-rw", value_name = "PATH")]
     rw_dirs: Vec<PathBuf>,
+    /// Allow SSH logins with the host's ssh-agent, e.g. `git push` via SSH.
+    /// Without it, the agent only signs Git commits and tags.
+    #[arg(long)]
+    ssh: bool,
     /// Show SSH details and keep the VM's logs.
     #[arg(long)]
     debug: bool,
@@ -153,6 +157,9 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &hostname,
         &session.shares,
         &ssh_key,
+        &Access {
+            ssh: session.cli.ssh,
+        },
     )?;
 
     let guest =
@@ -199,6 +206,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         uid: session.user.uid,
         gid: session.user.gid,
         ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+        allow_ssh: session.cli.ssh,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
         console_log: session.cli.debug,
     };
@@ -229,13 +237,23 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         }
     };
     let vm = vm.inspect_err(|_| banner.clear())?;
-    banner.ready(&writable.join(", "));
+    banner.ready(&summary(session, &writable));
     if session.cli.debug {
         eprintln!("agent-vm: ready after {:?}", session.start.elapsed());
     }
     let result = run_ssh(session, &ssh_key, &vsock_path, signals).await;
     vm.stop().await;
     result
+}
+
+/// The ready line's summary: writable directories, and whether SSH logins
+/// are allowed.
+fn summary(session: &Session, writable: &[String]) -> String {
+    let mut out = format!("writable: {}", writable.join(", "));
+    if session.cli.ssh {
+        out.push_str(" · SSH logins");
+    }
+    out
 }
 
 /// Waits until the guest's sshd accepts vsock connections. Fails if the VM
