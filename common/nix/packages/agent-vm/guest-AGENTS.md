@@ -1,7 +1,7 @@
 # agent-vm
 
 You run inside an agent-vm microVM. These rules complement the user's global
-instructions in `~/.claude/CLAUDE.md`. Where they differ, these rules win:
+instructions. Where they differ, these rules win:
 
 - Create Git worktrees in `/tmp/agent-vm/<repo>-<branch>`, not directly in
   `/tmp`. Only `/tmp/agent-vm/` is shared with the host and other VMs. The

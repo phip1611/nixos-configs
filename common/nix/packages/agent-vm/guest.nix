@@ -200,8 +200,17 @@ in
     fi
   '';
 
-  # VM-specific instructions for Claude Code, in addition to the user's.
-  environment.etc."claude-code/CLAUDE.md".source = ./guest-CLAUDE.md;
+  # VM-specific instructions for the agents, in addition to the user's.
+  environment.etc."claude-code/CLAUDE.md".source = ./guest-AGENTS.md;
+  # The system config: lower precedence than the user's ~/.codex/config.toml.
+  environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" {
+    developer_instructions = builtins.readFile ./guest-AGENTS.md;
+  };
+  # The system config: `instructions` adds to the user's, see
+  # https://opencode.ai/docs/rules/.
+  environment.etc."opencode/opencode.json".text = builtins.toJSON {
+    instructions = [ "/etc/claude-code/CLAUDE.md" ];
+  };
 
   systemd.services.agent-vm-setup = {
     description = "Set up the agent-vm session";

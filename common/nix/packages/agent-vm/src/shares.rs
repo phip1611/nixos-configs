@@ -55,10 +55,13 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
     let protected = [
         home.join(".cargo"),
         home.join(".claude"),
+        home.join(".codex"),
         home.join(".config/agent-vm"),
         home.join(".config/gh"),
+        home.join(".config/opencode"),
         home.join(".gnupg"),
         home.join(".local/share/keyrings"),
+        home.join(".local/share/opencode"),
         home.join(".rustup"),
         home.join(".ssh"),
         inputs.state_home.to_owned(),
