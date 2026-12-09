@@ -19,6 +19,11 @@
     phip1611 = {
       bootitems.enable = true;
       common = {
+        agent-vm = {
+          enable = true;
+          claude.enable = true;
+          codex.enable = true;
+        };
         user-env = {
           enable = true;
           withDevCAndRust = true;
