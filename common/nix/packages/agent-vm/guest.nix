@@ -65,7 +65,9 @@ let
     runtimeInputs = with pkgs; [
       bash
       coreutils
+      diffutils
       getent
+      findutils
       systemd
       util-linux
     ];

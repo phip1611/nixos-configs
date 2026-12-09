@@ -183,6 +183,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         &config_dir,
         &s.user,
         &hostname,
+        &shares::project_key(&s.cwd),
         &s.shares,
         &ssh_key,
         &Access {
