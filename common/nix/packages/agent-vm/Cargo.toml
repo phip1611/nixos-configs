@@ -8,3 +8,5 @@ publish = false
 [dependencies]
 anyhow = { version = "1", default-features = false, features = ["std"] }
 clap = { version = "4", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+libc = { version = "0.2", default-features = false }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "process", "rt", "signal", "time"] }
