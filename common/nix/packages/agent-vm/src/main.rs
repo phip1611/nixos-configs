@@ -18,6 +18,7 @@
 //! The binary also serves as its own SSH `ProxyCommand`
 //! (`__vsock-connect`).
 
+mod banner;
 mod host;
 mod ports;
 mod session;
