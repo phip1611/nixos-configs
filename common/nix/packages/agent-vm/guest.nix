@@ -183,7 +183,8 @@ in
   };
 
   networking.hostName = "agent-vm";
-  # passt on the host provides the network, including DHCP.
+  # passt on the host provides the network, including DHCP and DNS with
+  # the host's search domains.
   networking.useNetworkd = true;
   networking.useDHCP = false;
   systemd.network.networks."10-passt" = {
@@ -192,6 +193,9 @@ in
     # passt offers MTU 65520, which makes traffic between the VM and the host
     # several times faster. networkd ignores it by default.
     dhcpV4Config.UseMTU = true;
+    # The host's search domains, e.g. for short tailnet names.
+    dhcpV4Config.UseDomains = true;
+    ipv6AcceptRAConfig.UseDomains = true;
   };
   # Nothing waits for the network. The agent only needs it once it runs.
   systemd.network.wait-online.enable = false;
