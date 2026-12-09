@@ -1,4 +1,5 @@
-# agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM.
+# agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM. See
+# common/nix/packages/agent-vm/README.md.
 #
 # Installs a command with default directories for each enabled agent
 # (`claude-vm`, `codex-vm`, `opencode-vm`), the agents themselves from

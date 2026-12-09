@@ -8,7 +8,7 @@ that must be set to true. For fine-tuning, you can use the provided options.
 In this directory, each `default.nix` usually is a NixOS module.
 
 There are the following major submodules available:
-- [agent-vm](../nix/packages/agent-vm/): Run coding agents (Claude
+- [agent-vm](../nix/packages/agent-vm/README.md): Run coding agents (Claude
   Code, Codex, opencode) in an isolated Cloud Hypervisor microVM
 - [bootitems](bootitems/README.md): Place various ready-to-use bootitems
   (kernels, initrds) in `/etc/bootitems` for OS development
