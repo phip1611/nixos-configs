@@ -19,6 +19,14 @@ in
       5201 # iperf3
     ];
 
+    # Use the nftables-based firewall: one ruleset that is checked at build
+    # time and loaded atomically, instead of a script of iptables commands.
+    networking.nftables.enable = true;
+    # Drop forwarded traffic unless a module allows it explicitly via
+    # `networking.firewall.extraForwardRules`. Otherwise, any neighbor could
+    # route through this host once something enables IP forwarding.
+    networking.firewall.filterForward = true;
+
     # Use a different MAC address per Wi-Fi network, so that networks and
     # their operators can't track the machine across locations. Unlike
     # "stable", the address is derived from the SSID, not from the connection
