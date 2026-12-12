@@ -1,0 +1,426 @@
+//! The `claude-vm` command.
+
+use crate::banner::Banner;
+use crate::session::{self, User};
+use crate::shares::{self, Inputs, Share};
+use crate::vm::{self, Filesystem, Plan, Vm};
+use crate::{ports, vsock};
+use anyhow::{Context, Result, bail};
+use clap::Parser;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::IsTerminal;
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+use tokio::process::Command;
+use tokio::signal::unix::{SignalKind, signal};
+
+/// Provided by the NixOS module: a nix-daemon proxy that connects as an
+/// untrusted user. Without it, Nix is not available in the VM.
+const NIX_DAEMON_SOCKET: &str = "/run/claude-vm/nix-daemon.socket";
+const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Unix socket paths are limited to 108 bytes, so names must be short.
+const MAX_NAME: usize = 24;
+
+/// Runs Claude Code in an isolated microVM.
+///
+/// The current directory, or its Git repository, is shared read-write. All
+/// other arguments are passed to Claude, e.g. `claude-vm --resume`.
+#[derive(Debug, Parser)]
+#[command(name = "claude-vm")]
+struct Cli {
+    /// Also share PATH read-only. Can be repeated.
+    #[arg(long = "dir-ro", value_name = "PATH")]
+    ro_dirs: Vec<PathBuf>,
+    /// Also share PATH read-write. Can be repeated.
+    #[arg(long = "dir-rw", value_name = "PATH")]
+    rw_dirs: Vec<PathBuf>,
+    /// Start a shell instead of Claude. ARGS are run as a command instead.
+    #[arg(long)]
+    shell: bool,
+    /// Show SSH details and keep the VM's logs.
+    #[arg(long)]
+    debug: bool,
+    /// Arguments for Claude, or the command to run with --shell.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    args: Vec<OsString>,
+}
+
+/// Everything about one session.
+struct Session {
+    /// The parsed command line.
+    cli: Cli,
+    /// The host user. The guest gets the same user.
+    user: User,
+    /// For logs and the systemd scope.
+    name: String,
+    /// Sockets, logs, and SSH keys of this VM. Removed when the VM stops,
+    /// unless --debug.
+    run_dir: PathBuf,
+    /// The directory claude-vm was started in. The session starts there.
+    cwd: PathBuf,
+    /// The host directories that the guest mounts.
+    shares: Vec<Share>,
+    /// When claude-vm started, for the banner and the boot time.
+    start: Instant,
+}
+
+/// Parses the command line, moves into the VM's scope, and runs the
+/// session.
+pub fn main() -> Result<ExitCode> {
+    let cli = Cli::parse();
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    // The PID stays the same in the scope: `systemd-run --scope` execs.
+    let name = format!(
+        "{}-{}",
+        project_name(&shares::project_dir(&cwd)),
+        std::process::id()
+    );
+    vm::enter_scope(&name)?;
+    // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
+    // that spawned them, which must live as long as this process.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(run(cli, cwd, name))
+}
+
+/// Plans the shares and the run dir, runs the VM, and cleans up in any
+/// case, also when a signal arrives.
+async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
+    let start = Instant::now();
+    let user = current_user()?;
+
+    let data_dir = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user.home.join(".local/share"));
+    let state_home = data_dir.join("claude-vm/home");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state_home)?;
+
+    let shares = shares::plan(&Inputs {
+        home: &user.home,
+        state_home: &state_home,
+        cwd: &cwd,
+        ro_dirs: &cli.ro_dirs,
+        rw_dirs: &cli.rw_dirs,
+    })?;
+
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
+    let run_dir = Path::new(&runtime_dir).join("claude-vm").join(&name);
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&run_dir)?;
+    let session = Session {
+        cli,
+        user,
+        name,
+        run_dir,
+        cwd,
+        shares,
+        start,
+    };
+    // Ctrl-C while booting, closing the terminal, or SIGTERM stop the VM:
+    // dropping `run_vm()` kills all its processes, and the cleanup below
+    // runs in any case. With a terminal, ssh puts it into raw mode, so
+    // Ctrl-C goes to the VM instead.
+    let mut sigint = signal(SignalKind::interrupt())?;
+    let mut sighup = signal(SignalKind::hangup())?;
+    let mut sigterm = signal(SignalKind::terminate())?;
+    let result = tokio::select! {
+        result = run_vm(&session) => result,
+        _ = sigint.recv() => Ok(signal_exit(libc::SIGINT)),
+        _ = sighup.recv() => Ok(signal_exit(libc::SIGHUP)),
+        _ = sigterm.recv() => Ok(signal_exit(libc::SIGTERM)),
+    };
+    if session.cli.debug {
+        eprintln!("claude-vm: logs in {}", session.run_dir.display());
+    } else {
+        let _ = fs::remove_dir_all(&session.run_dir);
+    }
+    result
+}
+
+/// Writes the guest's config, starts the VM, waits for the guest's sshd, and
+/// runs the session over SSH. Returns the session's exit code.
+async fn run_vm(s: &Session) -> Result<ExitCode> {
+    let run_dir = &s.run_dir;
+    let ssh_key = run_dir.join("ssh_key");
+    let config_dir = run_dir.join("config");
+    let hostname = format!("claude-vm-{}", project_name(&shares::project_dir(&s.cwd)));
+    let nix_daemon_socket = Some(PathBuf::from(NIX_DAEMON_SOCKET)).filter(|p| p.exists());
+    let tags = session::write(
+        &config_dir,
+        &s.user,
+        &hostname,
+        &shares::project_key(&s.cwd),
+        &s.shares,
+        &ssh_key,
+        nix_daemon_socket.is_some(),
+    )?;
+
+    let guest =
+        PathBuf::from(std::env::var_os("CLAUDE_VM_GUEST").context("CLAUDE_VM_GUEST is not set")?);
+    let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
+    let mut filesystems = vec![
+        Filesystem {
+            tag: "nix-store".into(),
+            dir: "/nix/store".into(),
+            socket: run_dir.join("fs-nix-store.sock"),
+            readonly: true,
+        },
+        Filesystem {
+            tag: "config".into(),
+            dir: config_dir.clone(),
+            socket: run_dir.join("fs-config.sock"),
+            readonly: true,
+        },
+    ];
+    for (share, tag) in s.shares.iter().zip(tags) {
+        filesystems.push(Filesystem {
+            socket: run_dir.join(format!("fs-{tag}.sock")),
+            tag,
+            dir: share.host.clone(),
+            readonly: !share.writable,
+        });
+    }
+    let vsock_path = run_dir.join("vsock.sock");
+    let plan = Plan {
+        name: s.name.clone(),
+        vsock: vsock_path.clone(),
+        log_dir: run_dir.clone(),
+        filesystems,
+        net_socket: run_dir.join("net.sock"),
+        kernel: guest.join("kernel"),
+        initrd: guest.join("initrd"),
+        cmdline: format!("{} init={}/init", kernel_params.trim(), guest.display()),
+        vcpus: host_cpus(),
+        memory_mib: host_memory_mib(),
+        uid: s.user.uid,
+        gid: s.user.gid,
+        ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+        known_hosts: s.user.home.join(".ssh/known_hosts"),
+        nix_daemon_socket,
+        console_log: s.cli.debug,
+    };
+
+    let banner = Banner::new(
+        s.start,
+        format!("{} CPUs · {} GiB", plan.vcpus, plan.memory_mib / 1024),
+    );
+    let writable: Vec<_> = s
+        .shares
+        .iter()
+        .filter(|sh| {
+            sh.writable && sh.host == sh.guest && sh.guest != Path::new(shares::SHARED_TMP)
+        })
+        .map(|sh| tilde(&sh.guest, &s.user.home))
+        .collect();
+    let mut vm = Vm::start(plan).await?;
+    let result = async {
+        if let Err(e) = wait_until_ready(&mut vm, &vsock_path, run_dir, &banner).await {
+            banner.clear();
+            return Err(e);
+        }
+        banner.ready(&writable.join(", "));
+        if s.cli.debug {
+            eprintln!("claude-vm: ready after {:?}", s.start.elapsed());
+        }
+        run_ssh(s, &ssh_key, &vsock_path).await
+    }
+    .await;
+    vm.stop().await;
+    result
+}
+
+/// Waits until the guest's sshd accepts vsock connections. Fails if the VM
+/// stops or doesn't boot in time.
+async fn wait_until_ready(
+    vm: &mut Vm,
+    vsock_path: &Path,
+    run_dir: &Path,
+    banner: &Banner,
+) -> Result<()> {
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    loop {
+        banner.tick();
+        if let Some(status) = vm.try_wait()? {
+            bail!(
+                "the VM stopped during boot ({status})\n{}",
+                log_tails(run_dir)
+            );
+        }
+        if vsock::connect(vsock_path, ports::SSH).is_ok() {
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            bail!("the VM did not boot in time\n{}", log_tails(run_dir));
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The end of the VM's logs, for error messages.
+fn log_tails(run_dir: &Path) -> String {
+    let mut out = String::new();
+    for log in ["cloud-hypervisor.log", "console.log"] {
+        let content = fs::read_to_string(run_dir.join(log)).unwrap_or_default();
+        let lines: Vec<_> = content.lines().collect();
+        let tail = &lines[lines.len().saturating_sub(15)..];
+        out.push_str(&format!("--- {log}\n{}\n", tail.join("\n")));
+    }
+    out
+}
+
+/// Runs Claude, a shell, or a command in the guest via SSH over vsock, in
+/// the current directory. Returns its exit code.
+async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode> {
+    let exe = std::env::current_exe()?;
+    let proxy = format!(
+        "ProxyCommand={} __vsock-connect {} {}",
+        exe.display(),
+        vsock_path.display(),
+        ports::SSH
+    );
+    let cli = &s.cli;
+    let mut remote = format!("cd -- {} && exec", quote(s.cwd.as_os_str())?);
+    match (cli.shell, cli.args.is_empty()) {
+        (false, _) => remote.push_str(" claude"),
+        (true, true) => remote.push_str(r#" "$SHELL" -l"#),
+        (true, false) => {}
+    }
+    for arg in &cli.args {
+        remote.push(' ');
+        remote.push_str(&quote(arg)?);
+    }
+
+    let log_level = if cli.debug {
+        "LogLevel=DEBUG1"
+    } else {
+        "LogLevel=ERROR"
+    };
+    let known_hosts = format!(
+        "UserKnownHostsFile={}",
+        key.with_file_name("known_hosts").display()
+    );
+    // `-F /dev/null`: no user or system ssh config. The terminal's color
+    // support goes to Claude, as on the host.
+    let mut cmd = Command::new("ssh");
+    cmd.args(["-F", "/dev/null", "-i"]).arg(key);
+    for opt in [
+        log_level,
+        "IdentityAgent=none",
+        "StrictHostKeyChecking=yes",
+        "SendEnv=COLORTERM",
+        &known_hosts,
+        &proxy,
+    ] {
+        cmd.args(["-o", opt]);
+    }
+    cmd.arg(if std::io::stdin().is_terminal() {
+        "-t"
+    } else {
+        "-T"
+    })
+    .arg(format!("{}@{}", s.user.name, session::SSH_HOST_ALIAS))
+    .arg("--")
+    .arg(remote);
+    let status = cmd
+        .kill_on_drop(true)
+        .status()
+        .await
+        .context("cannot run ssh")?;
+    Ok(match status.code() {
+        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        None => signal_exit(status.signal().unwrap_or(0)),
+    })
+}
+
+/// The shell's exit code for a process killed by `signal`.
+fn signal_exit(signal: i32) -> ExitCode {
+    ExitCode::from(128 + signal as u8)
+}
+
+/// Quotes an argument for the guest's shell.
+fn quote(arg: &OsStr) -> Result<String> {
+    let arg = arg
+        .to_str()
+        .with_context(|| format!("argument is not UTF-8: {arg:?}"))?;
+    Ok(session::shell_quote(arg))
+}
+
+/// The user who runs claude-vm. The guest gets the same user.
+fn current_user() -> Result<User> {
+    // SAFETY: plain syscalls.
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let name = std::env::var("USER").context("USER is not set")?;
+    let home =
+        PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).canonicalize()?;
+    Ok(User {
+        name,
+        uid,
+        gid,
+        home,
+    })
+}
+
+/// Shows paths in the home directory as `~/...`.
+fn tilde(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// The name of a directory, usable in host and unit names.
+fn project_name(dir: &Path) -> String {
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(MAX_NAME)
+        .collect()
+}
+
+fn host_cpus() -> u32 {
+    std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
+}
+
+/// The host's RAM, rounded down to 128 MiB. The guest doesn't see swap.
+fn host_memory_mib() -> u64 {
+    const ALIGN_MIB: u64 = 128;
+    let meminfo = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let kib: u64 = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+        .unwrap_or(4 * 1024 * 1024);
+    (kib / 1024) / ALIGN_MIB * ALIGN_MIB
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Claude's own options must reach Claude, not clap.
+    #[test]
+    fn claude_arguments_pass_through() {
+        let cli = Cli::try_parse_from(["claude-vm", "--dir-ro", "/a", "--resume", "-p", "hi"])
+            .expect("unknown options should be passed to Claude");
+        assert_eq!(cli.ro_dirs, [PathBuf::from("/a")]);
+        assert_eq!(cli.args, ["--resume", "-p", "hi"]);
+    }
+}
