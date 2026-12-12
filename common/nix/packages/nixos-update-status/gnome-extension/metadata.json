@@ -1,0 +1,7 @@
+{
+  "uuid": "nixos-update-status@phip1611.dev",
+  "name": "NixOS Update Status",
+  "description": "Shows whether the running NixOS system is up to date with its flake, both remote and local, and which packages changed.",
+  "shell-version": ["49", "50", "51"],
+  "url": "https://github.com/phip1611/nixos-configs"
+}
