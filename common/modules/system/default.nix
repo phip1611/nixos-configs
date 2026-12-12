@@ -13,6 +13,7 @@ in
   imports = [
     ./auto-upgrade.nix
     ./bootscreen
+    ./dev-test-taps.nix
     ./docker.nix
     ./documentation.nix
     ./firmware.nix
@@ -28,6 +29,8 @@ in
   options = {
     phip1611.common.system = {
       enable = lib.mkEnableOption "Enable the common system module";
+      # Independent of `enable`. Requires networking.useNetworkd.
+      dev-test-taps.enable = lib.mkEnableOption "Enable tap0-tap3 for test VMs (see dev-test-taps.nix)";
       # Only server-environments should enable that.
       withAutoUpgrade = lib.mkEnableOption "Enable automatic system upgrades from this flake on GitHub";
       withBleedingEdgeLinux = lib.mkEnableOption "Enable bleeding edge Linux version and configs";
