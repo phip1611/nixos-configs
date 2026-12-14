@@ -66,11 +66,14 @@ in
       }
     ]
     # Catch a renamed unit in nixpkgs, which would otherwise silently create
-    # separate, incomplete units.
-    ++ map (tap: {
-      assertion = config.systemd.network.netdevs.${tapUnit tap}.netdevConfig.Kind or null == "tap";
-      message = "networking.interfaces no longer generates ${tapUnit tap}.netdev";
-    }) tapDevices;
+    # separate, incomplete units. networking.interfaces only generates these
+    # units with networkd. Without it, the assertion above already fails.
+    ++ lib.optionals config.networking.useNetworkd (
+      map (tap: {
+        assertion = config.systemd.network.netdevs.${tapUnit tap}.netdevConfig.Kind or null == "tap";
+        message = "networking.interfaces no longer generates ${tapUnit tap}.netdev";
+      }) tapDevices
+    );
 
     networking.interfaces = forEachTap (tap: {
       virtual = true;
