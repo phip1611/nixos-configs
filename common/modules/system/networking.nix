@@ -26,6 +26,13 @@ in
     # `networking.firewall.extraForwardRules`. Otherwise, any neighbor could
     # route through this host once something enables IP forwarding.
     networking.firewall.filterForward = true;
+    # Rootful Docker forwards container traffic through the host. Its own
+    # iptables rules can't override the drop above. docker0 is the default
+    # bridge, and br-* covers user-defined networks (e.g. Docker Compose).
+    networking.firewall.extraForwardRules = lib.mkIf config.virtualisation.docker.enable ''
+      iifname "docker0" accept
+      iifname "br-*" accept
+    '';
 
     # Use a different MAC address per Wi-Fi network, so that networks and
     # their operators can't track the machine across locations. Unlike
