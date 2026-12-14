@@ -38,6 +38,7 @@
           withDockerRootless = true;
           withHardening = true;
           withSecureDns = true;
+          withSwitchDiff = true;
           withoutCpuMitigations = true;
         };
       };

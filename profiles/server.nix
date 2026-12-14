@@ -45,6 +45,7 @@ in
           withBleedingEdgeLinux = false;
           withHardening = true;
           withSecureDns = true;
+          withSwitchDiff = true;
         };
       };
       nix-binary-cache.enable = true;
