@@ -120,9 +120,13 @@
               # Other modules from Flake inputs:
               inputs.home-manager.nixosModules.home-manager
 
-              # Enforce consistent host name.
               {
+                # Enforce consistent host name.
                 networking.hostName = hostName;
+                # Make `nixos-version --configuration-revision` report the
+                # commit of this flake. `self.rev` is only set for a clean
+                # Git tree, and `self.dirtyRev` is "<rev>-dirty" otherwise.
+                system.configurationRevision = self.rev or self.dirtyRev or null;
               }
 
               # The idea here is to only provide one `configuration.nix` per
