@@ -24,6 +24,7 @@ in
     ./printing.nix
     ./secure-dns.nix
     ./smartd.nix
+    ./switch-diff.nix
   ];
 
   options = {
@@ -37,6 +38,7 @@ in
       withDockerRootless = lib.mkEnableOption "Enable rootless Docker";
       withHardening = lib.mkEnableOption "Enable security hardening that doesn't hinder development";
       withSecureDns = lib.mkEnableOption "Enable secure DNS (DNSSec, DoH)";
+      withSwitchDiff = lib.mkEnableOption "Print changed packages and enabled options on each system switch";
       # CPU side channels can be exploited by any local, unprivileged code.
       withoutCpuMitigations = lib.mkEnableOption "Disable CPU vulnerability mitigations for more performance";
     };
