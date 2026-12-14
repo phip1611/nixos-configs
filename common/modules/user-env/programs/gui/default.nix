@@ -60,14 +60,14 @@ in
       ++ (lib.optionals cfg.withDevCAndRust (
         with pkgsUnstable;
         [
-          jetbrains.clion
-          jetbrains.rust-rover
+          clion
+          rust-rover
         ]
       ))
       ++ (lib.optionals cfg.withDevJava (
         with pkgsUnstable;
         [
-          jetbrains.idea
+          intellij-idea
         ]
       ))
       ++ (lib.optionals cfg.withMedia (
