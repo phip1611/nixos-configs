@@ -25,7 +25,10 @@ jobs:
           key: ${{ github.job }}-local-nix-cache-${{ hashFiles('flake.lock') }}
           restore-keys: |
             ${{ github.job }}-local-nix-cache-
-      - run: nix run .\#listNixosOptions
+      # `nixos-option -r` hangs on self-referential values, such as a flake's
+      # `self` in an option. A run usually takes less than a minute.
+      - timeout-minutes: 10
+        run: nix run .\#listNixosOptions
   nix-fmt:
     name: Check Nix formatting
     runs-on: ubuntu-latest
