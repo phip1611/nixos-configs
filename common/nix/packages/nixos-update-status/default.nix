@@ -1,4 +1,5 @@
 {
+  callPackage,
   lib,
   makeWrapper,
   python3,
@@ -6,13 +7,18 @@
   runCommand,
   # runtime deps
   dix,
+  git,
   nix, # for `dix`, if it can't read the Nix database
+  openssh, # for git+ssh remotes
 }:
 
 let
   deps = [
     dix
+    git
+    (callPackage ../is-network-unmetered { })
     nix
+    openssh
   ];
 
   cli =
