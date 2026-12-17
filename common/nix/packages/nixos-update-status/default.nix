@@ -1,5 +1,6 @@
 {
   callPackage,
+  gnome-console,
   gnome-shell,
   lib,
   makeWrapper,
@@ -81,7 +82,9 @@ let
       mkdir -p $dir
       cp -r . $dir
       cp $metadataJsonPath $dir/metadata.json
-      substituteInPlace $dir/extension.js --replace-fail @cli@ ${lib.getExe cli}
+      substituteInPlace $dir/extension.js \
+        --replace-fail @cli@ ${lib.getExe cli} \
+        --replace-fail @console@ ${gnome-console}/bin/kgx
       runHook postInstall
     '';
   });

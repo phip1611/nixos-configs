@@ -28,6 +28,9 @@ import {
 
 // Absolute path of the CLI, substituted by Nix at build time.
 const CLI = '@cli@';
+// GNOME Console, substituted by Nix at build time. Updates run in it, so
+// that their output is visible and `sudo` can ask for the password.
+const CONSOLE = '@console@';
 
 // The CLI decides whether a network check is due (`--refresh=auto`), so
 // polling often is cheap: without network access, a run takes well below
@@ -346,8 +349,26 @@ class NixosToggle extends QuickMenuToggle {
             {activate: () => this._actions.refresh()});
         refresh.setSensitive(!busy.refresh);
         this.menu.addMenuItem(refresh);
+
+        // Building a checkout that is older than the system, with nothing
+        // to pull, would downgrade it.
+        const downgrade = valid && local.applied.state === 'behind' &&
+            !local.upstream.behind;
+        if (valid && !downgrade) {
+            this._addAction('Update for next boot',
+                () => this._actions.update(false));
+            this._addAction('Update and switch now',
+                () => this._actions.update(true));
+        }
     }
 
+    // A menu row that runs `callback` when activated.
+    _addAction(text, callback) {
+        const item = new PopupMenu.PopupMenuItem(text);
+        item.connect('activate', callback);
+        this.menu.addMenuItem(item);
+        return item;
+    }
 });
 
 // The icon in the top bar, which owns the quick settings tile.
@@ -400,6 +421,7 @@ export default class NixosUpdateStatusExtension extends Extension {
         };
         this._indicator = new NixosIndicator(this._icons, {
             refresh: () => this._runStatus('force'),
+            update: switchNow => this._update(switchNow),
         });
         Main.panel.statusArea.quickSettings.addExternalIndicator(
             this._indicator, 2);
@@ -534,6 +556,21 @@ export default class NixosUpdateStatusExtension extends Extension {
         this._queued = null;
         if (next)
             this._runStatus(next);
+    }
+
+    // Pulls the checkout and builds it, see `nixos-update-status update`,
+    // in a terminal that stays open until Enter, so that the output can be
+    // read.
+    _update(switchNow) {
+        const argv = [CLI, 'update', ...(switchNow ? ['--switch'] : [])];
+        const script = `${argv.map(a => GLib.shell_quote(a)).join(' ')}; ` +
+            'echo; read -r -p "Press Enter to close. " _';
+        try {
+            Gio.Subprocess.new([CONSOLE, '--', '/bin/sh', '-c', script],
+                Gio.SubprocessFlags.NONE);
+        } catch (e) {
+            Main.notifyError('Starting the update failed', e.message);
+        }
     }
 
     // Takes a new status. Unchanged ones keep the menu as it is.
