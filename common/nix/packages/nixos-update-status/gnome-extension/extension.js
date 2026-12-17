@@ -35,6 +35,8 @@ const CLI = '@cli@';
 const POLL_INTERVAL_S = 5 * 60;
 // Wait for the system switch to settle before reading the new state.
 const SWITCH_DEBOUNCE_MS = 2000;
+// Long lists don't fit into the menu. The CLI shows everything.
+const MAX_LIST_ITEMS = 40;
 // User-visible name, e.g., of the quick settings tile.
 const TITLE = 'NixOS Update';
 // Separates the old and the new version, e.g., of the kernel.
@@ -68,6 +70,14 @@ function short(rev) {
 // Copies the text to the clipboard, for pasting with Ctrl+V.
 function copyToClipboard(text) {
     St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+}
+
+// Enabled and disabled options, see `withSwitchDiff` of the common system
+// module, e.g., [["services.openssh.enable", "enabled"]].
+function optionRows(diff) {
+    const {enabled = [], disabled = []} = diff.options ?? {};
+    return [...enabled.map(name => [name, 'enabled']),
+        ...disabled.map(name => [name, 'disabled'])];
 }
 
 // A menu row with a label on the left and a dimmed detail on the right.
@@ -115,6 +125,23 @@ class DetailItem extends PopupMenu.PopupBaseMenuItem {
         }
     }
 });
+
+// An expandable menu row with a dimmed detail on the right, such as a
+// time.
+function subMenu(text, detail, icon = null) {
+    const item = new PopupMenu.PopupSubMenuMenuItem(text, icon !== null);
+    if (icon)
+        item.icon.icon_name = icon;
+    if (detail) {
+        // Before the expander arrow.
+        item.insert_child_below(new St.Label({
+            text: detail,
+            style_class: 'nixos-update-status-detail',
+            y_align: Clutter.ActorAlign.CENTER,
+        }), item._triangleBin);
+    }
+    return item;
+}
 
 // The quick settings tile and its menu, which shows the details.
 const NixosToggle = GObject.registerClass(
@@ -176,6 +203,12 @@ class NixosToggle extends QuickMenuToggle {
                 {icon: ICONS.error, copy: error}));
         }
 
+        if (status.lastUpdate) {
+            const u = status.lastUpdate;
+            this._addChanges(
+                `Generation ${u.toGeneration}, from ${u.fromGeneration}`,
+                ago(u.date), u, 'nixos-update-status diff');
+        }
         this._addActions(status, busy);
     }
 
@@ -193,6 +226,34 @@ class NixosToggle extends QuickMenuToggle {
         if (system.nixosVersion)
             parts.push(`NixOS ${system.nixosVersion}`);
         return parts.join(DOT);
+    }
+
+    // Enabled and disabled options, then the package changes as `dix diff`
+    // shows them.
+    _addChanges(title, detail, changes, cliCommand) {
+        const sub = subMenu(title, detail);
+        const {diff} = changes;
+        if (!diff) {
+            sub.menu.addMenuItem(new DetailItem(
+                changes.error ?? 'No package changes known', null));
+            this.menu.addMenuItem(sub);
+            return;
+        }
+        for (const [name, change] of optionRows(diff))
+            sub.menu.addMenuItem(new DetailItem(name, change, {bold: true}));
+        const {packages} = diff;
+        for (const p of packages.slice(0, MAX_LIST_ITEMS)) {
+            sub.menu.addMenuItem(new DetailItem(`${p.name} ${p.versions}`,
+                null));
+        }
+        if (packages.length > MAX_LIST_ITEMS) {
+            sub.menu.addMenuItem(new DetailItem(
+                `${packages.length - MAX_LIST_ITEMS} more`, 'copy CLI command',
+                {copy: cliCommand}));
+        }
+        for (const line of diff.summary)
+            sub.menu.addMenuItem(new DetailItem(line, null));
+        this.menu.addMenuItem(sub);
     }
 
     // The actions at the end of the menu.
