@@ -796,6 +796,71 @@ def refresh_is_due(cfg: Config) -> bool:
 
 
 # --------------------------------------------------------------------------
+# Update
+
+
+def pull_checkout(repo: str) -> None:
+    """Pulls the current branch as `git pull` is configured. If that fails,
+    e.g., due to a conflict, it restores the previous state and raises
+    `CmdError`."""
+    head = git(repo, "rev-parse", "HEAD").strip()
+    try:
+        git(
+            repo,
+            "pull",
+            "--no-edit",
+            timeout=TIMEOUT_NETWORK,
+            env=git_fetch_env(repo),
+        )
+    except CmdError as e:
+        # Undo a merge or rebase that stopped at a conflict.
+        for abort in (["merge", "--abort"], ["rebase", "--abort"]):
+            try:
+                git(repo, *abort)
+            except CmdError:
+                pass
+        unchanged = git(repo, "rev-parse", "HEAD").strip() == head
+        raise CmdError(
+            f"{e}\nThe checkout is "
+            + ("unchanged." if unchanged else "NOT at its previous commit.")
+        ) from e
+
+
+def update_system(cfg: Config, switch: bool) -> None:
+    """Pulls the checkout and builds its committed HEAD: as the next boot
+    entry, or with `switch` also as the running system. Uncommitted
+    changes are not part of it. Replaces this process with
+    `nixos-rebuild`, which uses `sudo` for the activation."""
+    repo = cfg["localFlake"]
+    if not repo or not is_checkout(repo):
+        raise CmdError(f"No valid git checkout at {repo}")
+    branch = git_worktree_status(repo)["branch"]
+    if branch and upstream_status(repo, branch)["upstream"]:
+        print(f"Pulling {branch} in {repo} ...", flush=True)
+        pull_checkout(repo)
+    else:
+        print("No upstream branch to pull from.", flush=True)
+    head = git(repo, "rev-parse", "HEAD").strip()
+    # `nixos-rebuild` picks the configuration named after the hostname.
+    cmd = [
+        "nixos-rebuild",
+        "switch" if switch else "boot",
+        "--flake",
+        f"git+file://{repo}?rev={head}",
+        "--elevate",
+        "sudo",
+    ]
+    print(f"$ {shlex.join(cmd)}", flush=True)
+    # A terminal that GNOME Shell started lacks the system's PATH. The
+    # wrappers come first, so that `sudo` is the setuid one.
+    path = f"/run/wrappers/bin:{os.environ['PATH']}:{CURRENT_SYSTEM}/sw/bin"
+    try:
+        os.execvpe(cmd[0], cmd, {**os.environ, "PATH": path})
+    except OSError as e:
+        raise CmdError(f"{cmd[0]}: {e.strerror}") from e
+
+
+# --------------------------------------------------------------------------
 # Summary
 
 
@@ -1083,6 +1148,14 @@ def main() -> None:
         "does so when the last check is too old and the network is "
         "unmetered",
     )
+    p_update = sub.add_parser(
+        "update",
+        help="pull the local checkout and build its committed HEAD as the "
+        "next boot entry",
+    )
+    p_update.add_argument(
+        "--switch", action="store_true", help="also switch to it now"
+    )
     p_diff = sub.add_parser(
         "diff", help="show changes between two systems (default: last update)"
     )
@@ -1110,8 +1183,10 @@ def main() -> None:
         json.dump(result, sys.stdout)
 
 
-def run_command(args: argparse.Namespace, cfg: Config) -> Status | Diff:
+def run_command(args: argparse.Namespace, cfg: Config) -> Status | Diff | None:
     """Runs the command and returns its result for `--json`."""
+    if args.command == "update":
+        update_system(cfg, args.switch)
     if args.command == "diff":
         old = args.old
         if old is None:
