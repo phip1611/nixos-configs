@@ -43,6 +43,7 @@
         };
       };
       nix-binary-cache.enable = true;
+      nixos-update-status.enable = true;
       services = {
         flake-prefetch.enable = true;
         zsh-history-backup.enable = true;
