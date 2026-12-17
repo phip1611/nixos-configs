@@ -46,6 +46,8 @@ const DOT = ' · ';
 
 // Symbolic icons of the icon theme, by meaning.
 const ICONS = {
+    update: 'folder-download-symbolic',
+    stale: 'document-edit-symbolic',
     reboot: 'system-reboot-symbolic',
     error: 'dialog-warning-symbolic',
 };
@@ -65,6 +67,17 @@ function ago(timestamp) {
 // The abbreviated git commit hash, as git shows it.
 function short(rev) {
     return rev ? rev.slice(0, 7) : '?';
+}
+
+// E.g., "1 commit" and "2 commits".
+function plural(n, word) {
+    return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+// The path with the home directory as "~".
+function homeRelative(path) {
+    const home = GLib.get_home_dir();
+    return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 // Copies the text to the clipboard, for pasting with Ctrl+V.
@@ -203,6 +216,7 @@ class NixosToggle extends QuickMenuToggle {
                 {icon: ICONS.error, copy: error}));
         }
 
+        this._addLocal(status.local);
         if (status.lastUpdate) {
             const u = status.lastUpdate;
             this._addChanges(
@@ -226,6 +240,71 @@ class NixosToggle extends QuickMenuToggle {
         if (system.nixosVersion)
             parts.push(`NixOS ${system.nixosVersion}`);
         return parts.join(DOT);
+    }
+
+    // A separator with a title, starting a menu section.
+    _section(title) {
+        const item = new PopupMenu.PopupSeparatorMenuItem(title);
+        item.label.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
+        this.menu.addMenuItem(item);
+    }
+
+    // The section of the local checkout: something to pull, to apply, or to
+    // commit?
+    _addLocal(local) {
+        if (!local)
+            return;
+        this._section(homeRelative(local.path));
+        // Errors are listed at the top of the menu.
+        if (local.error)
+            return;
+        if (!local.checkout) {
+            this.menu.addMenuItem(new DetailItem(
+                'No valid git checkout at this path', null));
+            return;
+        }
+
+        // Whether there is something to pull.
+        const up = local.upstream;
+        if (up.behind) {
+            const sub = subMenu(plural(up.behind, 'new commit'), up.upstream,
+                ICONS.update);
+            for (const c of up.commits) {
+                sub.menu.addMenuItem(new DetailItem(
+                    `${short(c.rev)} ${c.subject}`, ago(c.date),
+                    {copy: c.rev}));
+            }
+            this.menu.addMenuItem(sub);
+        } else {
+            this.menu.addMenuItem(new DetailItem(up.upstream
+                ? 'Nothing to pull' : 'No upstream branch', up.upstream));
+        }
+        // E.g., after the remote moved to the next NixOS release.
+        if (up.defaultChanged) {
+            this.menu.addMenuItem(new DetailItem(
+                `New default branch ${up.remoteDefault}`, null,
+                {icon: ICONS.update}));
+        }
+
+        // Whether there is something to rebuild.
+        const a = local.applied;
+        const [text, icon] = {
+            'applied': ['Nothing to apply', null],
+            'not-applied': [`${plural(a.ahead, 'commit')} to apply`,
+                ICONS.stale],
+            'behind': ['Older than the system', null],
+            'unknown': ['Unknown if applied', null],
+        }[a.state];
+        this.menu.addMenuItem(new DetailItem(text,
+            `${local.branch ?? 'detached'} at ${short(local.head)}`,
+            {icon}));
+
+        // Whether there is something to commit.
+        if (local.uncommitted) {
+            this.menu.addMenuItem(new DetailItem(
+                plural(local.uncommitted, 'uncommitted file'), null,
+                {icon: ICONS.stale}));
+        }
     }
 
     // Enabled and disabled options, then the package changes as `dix diff`
