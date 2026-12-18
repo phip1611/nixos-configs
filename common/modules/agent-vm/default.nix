@@ -69,6 +69,14 @@ in
   config = lib.mkIf cfg.enable {
     phip1611.packages-overlay.enable = true;
 
+    # Transparent huge pages for memory that asks for them (madvise), also
+    # if it is shared: Cloud Hypervisor asks for them, and VM memory must be
+    # shared for virtiofs. Measured: Rust builds 10 % and fsync-heavy writes
+    # 40 % faster. Unlike reserved huge pages, nothing is pinned, and freed
+    # guest memory still goes back to the host.
+    systemd.tmpfiles.settings.agent-vm."/sys/kernel/mm/transparent_hugepage/shmem_enabled".w.argument =
+      "advise";
+
     environment.systemPackages = [ wrapper ];
 
     # VMs talk to the host's nix-daemon through this proxy. It connects as a
