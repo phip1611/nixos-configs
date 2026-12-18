@@ -8,8 +8,27 @@ normal local session, but the agent only sees what you share. See
 
 - One VM per call, several at once. Ready in about 4 s. Closing the
   terminal stops the VM and everything it started.
-- Same user, UID, and home path as on the host.
+- Same environment as on the host: user, UID, home path, shell, tools, and
+  dotfiles.
+- The VM's home directory is `~/.local/share/agent-vm/home/`, shared by all
+  VMs.
+- Each VM's hostname is `agent-vm-<project>`.
 - No config file. vCPUs and memory follow the host (`nproc`, all RAM).
+
+## Files
+
+- Shared at the same path as on the host: the current directory and each
+  `--dir-rw` read-write, each `--dir-ro` read-only. In a Git repository or
+  worktree, the whole repository and its Git directory are writable.
+- Never shared: `/`, `$HOME`, and anything that contains or lies inside
+  secrets or code the host runs (`~/.ssh`, `~/.gnupg`,
+  `~/.local/share/keyrings`, `~/.claude`, `~/.config/gh`, `~/.cargo`,
+  `~/.rustup`, the VM state).
+- `/tmp/agent-vm/` is shared by all VMs at the same path: for Git worktrees
+  and to exchange files between agents. The rest of the guest's `/tmp` is
+  lost when the VM stops.
+- The host's Rust toolchains are available read-only. The VM has its own
+  cargo home.
 
 ## Resources
 
