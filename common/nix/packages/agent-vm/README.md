@@ -51,6 +51,8 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   host's ssh-agent and builds to the host's nix-daemon. Without `--ssh`, the
   ssh-agent proxy only allows Git signatures, and Git in the guest uses
   HTTPS for GitHub.
+- **VMs:** the guest has `/dev/kvm`, so the agent can run VMs nested in its
+  VM, also in containers.
 - **Resources:** the VM runs at the lowest CPU priority, and the kernel kills
   it first under memory pressure. Free page reporting returns unused guest
   memory to the host.

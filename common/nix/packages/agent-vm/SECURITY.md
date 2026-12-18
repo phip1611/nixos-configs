@@ -18,6 +18,8 @@ including root.
 Out of scope: an already compromised host, the agents' services, and bugs in
 KVM, Cloud Hypervisor, virtiofsd, or passt. They form the isolation boundary.
 For Nix builds, the host's kernel is part of it, see below.
+Nested virtualization is on, so the guest also reaches KVM's emulation of
+virtualization instructions.
 
 ## Threat Model
 
@@ -46,6 +48,7 @@ What a manipulated agent can do, compared to the same agent on the host:
 | virtiofs        | `/nix/store`, Rust toolchains              | Read-only                                                    |
 | virtiofs        | VM state, `/tmp/agent-vm/`                 | Separate from the host's agent state and cargo home          |
 | virtiofs        | The agents' settings, skills, cwd sessions | Read-only. The guest copies them into its state              |
+| virtio-blk      | An empty disk for Docker's images          | New for each VM: a deleted file in `~/.cache/agent-vm/`      |
 | ssh-agent       | Signatures with your SSH key               | Never the key. Git signatures only, unless `--ssh`. Logged   |
 | nix-daemon      | Builds on the host                         | As an untrusted user: no unsigned imports                    |
 | Network         | The host's network (passt)                 | Not the host's loopback services                             |
