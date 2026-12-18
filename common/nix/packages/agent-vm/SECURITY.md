@@ -4,9 +4,9 @@
 on your host from an agent that misbehaves or is manipulated. The agent can read
 everything you share with it and change what you share writable.
 
-Most other things stay available to the agent, as on the host: the network and
-Git signatures with your SSH key. The exceptions are the private SSH key itself,
-SSH logins without `--ssh`, and the host's loopback services.
+Most other things stay available to the agent, as on the host: the network, Git
+signatures with your SSH key, and Nix builds. The exceptions are the private SSH
+key itself, SSH logins without `--ssh`, and the host's loopback services.
 
 ## Attacker
 
@@ -16,6 +16,7 @@ including root.
 
 Out of scope: an already compromised host, the agents' services, and bugs in
 KVM, Cloud Hypervisor, virtiofsd, or passt. They form the isolation boundary.
+For Nix builds, the host's kernel is part of it, see below.
 
 ## Threat Model
 
@@ -25,7 +26,8 @@ What a manipulated agent can do, compared to the same agent on the host:
 |--------------------------------------------------|----------------------|---------------------------------------------------|
 | Read keys, keyrings, browser data, mail          | yes                  | no                                                |
 | Steal the private SSH key                        | yes                  | no: signatures only, each logged                  |
-| Run programs on the host                         | yes                  | no                                                |
+| Become root via Nix `trusted-users`              | yes                  | no: untrusted nix-daemon proxy                    |
+| Run programs on the host                         | yes                  | only sandboxed: Nix builds                        |
 | Keylogging, clipboard, desktop D-Bus             | yes                  | no                                                |
 | Persist on the host (shell rc, units, hooks)     | yes                  | only via the project, see below                   |
 | Delete or change files                           | all of `$HOME`       | writable shares only                              |
@@ -33,7 +35,7 @@ What a manipulated agent can do, compared to the same agent on the host:
 | Log in to servers as you                         | yes                  | only with `--ssh`, SSH key use is logged          |
 | Push to GitHub as you                            | yes                  | only via SSH with `--ssh`                         |
 | Reach the LAN, the tailnet, host services        | yes                  | yes, except the host's loopback services          |
-| Reach the host's loopback services               | yes                  | `--port` only                                     |
+| Reach the host's loopback services               | yes                  | `--port` only, and via fixed-output Nix builds    |
 
 ## Interfaces Between VM and Host
 
@@ -44,6 +46,7 @@ What a manipulated agent can do, compared to the same agent on the host:
 | virtiofs        | VM state, `/tmp/agent-vm/`                 | Separate from the host's agent state and cargo home          |
 | ssh-agent       | Signatures with your SSH key               | Never the key. Git signatures only, unless `--ssh`. Logged   |
 | vsock           | Ports forwarded with `--port`, `--publish` | Only the given ports, on the loopback interfaces             |
+| nix-daemon      | Builds on the host                         | As an untrusted user: no unsigned imports                    |
 | Network         | The host's network (passt)                 | Not the host's loopback services                             |
 
 ## Remaining Risks
@@ -66,5 +69,13 @@ What a manipulated agent can do, compared to the same agent on the host:
 - **SSH as you.** The agent can sign commits and tags. With `--ssh`, it can
   also log in to hosts with your SSH key, e.g. to push. The journal shows
   every use of the SSH key.
+- **The host's kernel is part of the boundary.** Nix builds run on the
+  host in namespace sandboxes. A kernel bug that they can reach lets the
+  agent escape. Nix builds may create user namespaces, and builds that
+  require the `kvm` system feature get `/dev/kvm`.
+- **Fixed-output Nix builds reach the host's loopback services.** Builds
+  with a fixed output hash, e.g. downloads, run in the host's network
+  namespace. The agent can use such a build to reach services that only
+  listen on the host's `127.0.0.1`.
 - **VMs can influence each other** through the shared agent state, cargo
   home, and `/tmp/agent-vm/`.

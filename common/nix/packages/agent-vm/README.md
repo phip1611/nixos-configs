@@ -9,7 +9,10 @@ agent-vm [--dir-ro PATH]... [--dir-rw PATH]... [--port PORT[:GUEST_PORT]]...
 ```
 
 The current directory (or its Git repository) is shared read-write. Without
-COMMAND, `agent-vm` starts a shell.
+COMMAND, `agent-vm` starts a shell. On NixOS, enable the module
+`phip1611.common.agent-vm` instead of using the package directly: it adds
+default directories (`~/dev` and `~/Downloads` read-only) and the nix-daemon
+proxy that VMs need for Nix.
 
 See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 [SECURITY.md](SECURITY.md) for the threat model.
@@ -29,11 +32,14 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   host's loopback services. DNS goes to the host's resolver. `--port` and
   `--publish` forward single TCP ports between the loopback interfaces of
   host and guest, via vsock and `socat` in the guest.
-- **SSH key:** a proxy on the host forwards signature requests to the host's
-  ssh-agent. Without `--ssh`, it only allows Git signatures, and Git in the
-  guest uses HTTPS for GitHub.
+- **SSH key and Nix:** proxies on the host forward signature requests to the
+  host's ssh-agent and builds to the host's nix-daemon. Without `--ssh`, the
+  ssh-agent proxy only allows Git signatures, and Git in the guest uses
+  HTTPS for GitHub.
 - **Resources:** the VM runs in its own systemd scope with idle CPU and IO
   priority. Free page reporting returns unused guest memory to the host.
+  The NixOS module enables transparent huge pages for shared memory that
+  asks for them, such as the VM's memory.
 
 ## Debugging
 

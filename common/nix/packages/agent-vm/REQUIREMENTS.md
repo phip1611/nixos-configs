@@ -8,12 +8,13 @@ normal local session, but the agent only sees what you share. See
 
 - One VM per call, several at once. Ready in about 4 s. Closing the
   terminal stops the VM and everything it started.
-- Same environment as on the host: user, UID, home path, shell, tools, and
-  dotfiles.
+- Same environment as on the host: user, UID, home path, shell, tools,
+  dotfiles, and Nix settings.
 - The VM's home directory is `~/.local/share/agent-vm/home/`, shared by all
   VMs.
 - Each VM's hostname is `agent-vm-<project>`.
 - No config file. vCPUs and memory follow the host (`nproc`, all RAM).
+  System-wide defaults come from the NixOS module.
 
 ## Files
 
@@ -30,7 +31,7 @@ normal local session, but the agent only sees what you share. See
 - The host's Rust toolchains are available read-only. The VM has its own
   cargo home.
 
-## Network and SSH
+## Network, SSH, and Nix
 
 - Same network as the host, except for the host's loopback services.
 - `--port PORT[:GUEST_PORT]` makes a host service on the host's loopback
@@ -41,6 +42,8 @@ normal local session, but the agent only sees what you share. See
   are signed with it. SSH logins, e.g. `git push` via SSH, need `--ssh`.
   Without it, Git uses HTTPS for GitHub. Every use is logged:
   `journalctl --user -t agent-vm`.
+- Nix builds run on the host's nix-daemon as an untrusted user. This needs
+  the NixOS module. Without it, `agent-vm` prints a hint.
 
 ## Resources
 
@@ -48,3 +51,5 @@ normal local session, but the agent only sees what you share. See
   the kernel kills VMs first.
 - Memory the guest frees, and the file cache of an idle VM, go back to the
   host.
+- The NixOS module sets the host's transparent huge pages for shared memory
+  (`shmem_enabled`) to `advise`, for faster VMs.
