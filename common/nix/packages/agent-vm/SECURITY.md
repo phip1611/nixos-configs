@@ -22,11 +22,26 @@ What a manipulated agent can do, compared to the same agent on the host:
 | Read keys, keyrings, browser data, mail          | yes                  | no                                                |
 | Run programs on the host                         | yes                  | no                                                |
 | Keylogging, clipboard, desktop D-Bus             | yes                  | no                                                |
-| Persist on the host (shell rc, units, hooks)     | yes                  | no                                                |
+| Persist on the host (shell rc, units, hooks)     | yes                  | only via the project, see below                   |
 | Delete or change files                           | all of `$HOME`       | writable shares only                              |
 
 ## Interfaces Between VM and Host
 
 | Interface       | What the VM gets                           | Restriction                                                  |
 |-----------------|--------------------------------------------|--------------------------------------------------------------|
-| virtiofs        | `/nix/store`                               | Read-only                                                    |
+| virtiofs        | Shared directories                         | Read-only or read-write as chosen. Never secrets             |
+| virtiofs        | `/nix/store`, Rust toolchains              | Read-only                                                    |
+| virtiofs        | VM state, `/tmp/agent-vm/`                 | Separate from the host's agent state and cargo home          |
+
+## Remaining Risks
+
+- **Writable directories lead back to the host.** The agent can change what
+  you later run on the host: git hooks, `.envrc`, `build.rs`, `flake.nix`,
+  scripts, build outputs. Review changes before running them. It can also
+  widen later VMs: if it creates a `.git` in a directory shared with
+  `--dir-rw`, later starts in subdirectories without their own repository
+  share that whole directory read-write, even without `--dir-rw`.
+- **Data loss** in the writable directories. Git and backups are the only
+  recovery.
+- **VMs can influence each other** through the shared agent state, cargo
+  home, and `/tmp/agent-vm/`.
