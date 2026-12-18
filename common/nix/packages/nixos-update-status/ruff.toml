@@ -1,0 +1,13 @@
+# Used by the Nix build, and by `ruff` when run in this directory.
+line-length = 80
+target-version = "py314"
+
+[lint]
+extend-select = [
+  "ANN", # type annotations
+  "B", # likely bugs
+  "E", # pycodestyle errors
+  "I", # import order
+  "UP", # outdated syntax
+  "W", # pycodestyle warnings
+]
