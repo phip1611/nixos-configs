@@ -93,6 +93,10 @@ in
   boot.kernelModules = [
     "virtio_balloon"
     "vmw_vsock_virtio_transport"
+    # For /dev/kvm (nested virtualization). Only the one for the host's CPU
+    # vendor loads.
+    "kvm-amd"
+    "kvm-intel"
   ];
   # virtio-console: an emulated serial port is slow and delays boot.
   boot.kernelParams = [
@@ -160,6 +164,13 @@ in
 
   # Like on the host: builds and file watchers need many open files.
   systemd.settings.Manager.DefaultLimitNOFILE = "524288";
+  # Pipes larger than 1 MiB, e.g. for Cloud Hypervisor's integration tests.
+  # Otherwise, only root outside of all user namespaces may create them,
+  # which rootless Podman can't provide.
+  boot.kernel.sysctl = {
+    "fs.pipe-max-size" = 33554432;
+    "fs.pipe-user-pages-soft" = 0;
+  };
 
   # The guest caches files it reads, including those from virtiofs. With all
   # host RAM, it never runs short of memory and keeps the cache forever, so

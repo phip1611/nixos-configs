@@ -258,8 +258,10 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         .arg(&plan.initrd)
         .arg("--cmdline")
         .arg(&plan.cmdline)
+        // Nested virtualization: /dev/kvm in the guest, e.g. for Cloud
+        // Hypervisor's integration tests in a container.
         .arg("--cpus")
-        .arg(format!("boot={}", plan.vcpus))
+        .arg(format!("boot={},nested=on", plan.vcpus))
         // Shared memory is required by virtiofs. Pages are only allocated
         // when the guest uses them.
         .arg("--memory")

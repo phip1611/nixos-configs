@@ -19,9 +19,9 @@ instructions. Where they differ, these rules win:
   the VM with `--ssh`. Without it, Git uses HTTPS and the GitHub token for
   GitHub. Signing commits and tags always works.
 - Run VMs (Cloud Hypervisor, QEMU, or your own builds of them) with
-  `host-vm PROGRAM ARGS...`. They run on the host with KVM, not nested in this
-  VM. The host only has `/nix/store` and the shared directories, so the
-  program, kernels, and disk images must be there, e.g. in `/tmp/agent-vm/`.
+  `host-vm PROGRAM ARGS...`. They run on the host with KVM. The host only
+  has `/nix/store` and the shared directories, so the program, kernels, and
+  disk images must be there, e.g. in `/tmp/agent-vm/`.
   The output goes to a log file in `/tmp/agent-vm/host-vms/`, `host-vm -v`
   shows which one.
 - For networking tests, all `host-vm` programs of this VM share a private
@@ -33,6 +33,9 @@ instructions. Where they differ, these rules win:
   taps need at least 4, and as many vCPUs as queue pairs). This network has
   no internet, and this VM can't reach it: run tools such as `ping` or `ssh`
   with `host-vm` too.
+- `/dev/kvm` is also available in this VM (nested virtualization), e.g. for
+  VM tests in containers. `host-vm` programs can't use the tap devices of
+  nested VMs, and vice versa.
 - You have passwordless `sudo`. Changes outside the shared directories are
   lost when the VM stops.
 - Rootless Podman is available, also as `docker`. Images are kept in RAM and
