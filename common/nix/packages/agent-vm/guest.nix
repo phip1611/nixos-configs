@@ -121,7 +121,6 @@ in
   systemd.services.mount-pstore.enable = false;
   nix.enable = false;
   networking.firewall.enable = false;
-  security.sudo.enable = false;
   services.timesyncd.enable = false;
   services.udisks2.enable = false;
   systemd.services.systemd-journal-flush.enable = false;
@@ -205,7 +204,12 @@ in
   # instead of failing.
   systemd.services."sshd@" = {
     unitConfig.DefaultDependencies = false;
-    after = [ "agent-vm-setup.service" ];
+    # Without the default dependencies, the session would start before the
+    # setuid wrappers exist, e.g. /run/wrappers/bin/sudo.
+    after = [
+      "agent-vm-setup.service"
+      "suid-sgid-wrappers.service"
+    ];
     requires = [ "agent-vm-setup.service" ];
   };
 
@@ -288,5 +292,23 @@ in
   # would replace them.
   environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" {
     developer_instructions = builtins.readFile ./guest-AGENTS.md;
+  };
+
+  # The VM is the isolation boundary: root in the guest gains nothing on the
+  # host, as the host enforces all policies (shares, ssh-agent, Nix).
+  security.sudo-rs = {
+    enable = true;
+    # For all users: the user only exists at runtime, see `guest-setup.sh`.
+    extraRules = [
+      {
+        users = [ "ALL" ];
+        commands = [
+          {
+            command = "ALL";
+            options = [ "NOPASSWD" ];
+          }
+        ];
+      }
+    ];
   };
 }
