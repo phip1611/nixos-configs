@@ -8,7 +8,10 @@ agent-vm [--dir-ro PATH]... [--dir-rw PATH]... [--ssh] [COMMAND...]
 ```
 
 The current directory (or its Git repository) is shared read-write. Without
-COMMAND, `agent-vm` starts a shell.
+COMMAND, `agent-vm` starts a shell. On NixOS, enable the module
+`phip1611.common.agent-vm` instead of using the package directly: it adds
+default directories (`~/dev` and `~/Downloads` read-only) and the nix-daemon
+proxy that VMs need for Nix.
 
 See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 [SECURITY.md](SECURITY.md) for the threat model.
@@ -26,12 +29,15 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   generated per VM.
 - **Network:** passt gives the guest the host's network, except for the
   host's loopback services. DNS goes to the host's resolver.
-- **SSH key:** a proxy on the host forwards signature requests to the host's
-  ssh-agent. Without `--ssh`, it only allows Git signatures, and Git in the
-  guest uses HTTPS for GitHub.
+- **SSH key and Nix:** proxies on the host forward signature requests to the
+  host's ssh-agent and builds to the host's nix-daemon. Without `--ssh`, the
+  ssh-agent proxy only allows Git signatures, and Git in the guest uses
+  HTTPS for GitHub.
 - **Resources:** the VM runs at the lowest CPU priority, and the kernel kills
   it first under memory pressure. Free page reporting returns unused guest
   memory to the host.
+  The NixOS module enables transparent huge pages for shared memory that
+  asks for them, such as the VM's memory.
 
 ## Debugging
 
