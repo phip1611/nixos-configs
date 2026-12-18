@@ -5,9 +5,9 @@ on your host from an agent that misbehaves or is manipulated. The agent can read
 everything you share with it and change what you share writable.
 
 Most other things stay available to the agent, as on the host: the network,
-GitHub with your `gh` login, Git signatures with your SSH key, and Nix builds.
-The exceptions are the private SSH key itself, SSH logins without `--ssh`, and
-the host's loopback services.
+GitHub with your `gh` login, Git signatures with your SSH key, Nix builds, and
+VMs via `host-vm`. The exceptions are the private SSH key itself, SSH logins
+without `--ssh`, and the host's loopback services.
 
 ## Attacker
 
@@ -17,7 +17,9 @@ including root.
 
 Out of scope: an already compromised host, the agents' services, and bugs in
 KVM, Cloud Hypervisor, virtiofsd, or passt. They form the isolation boundary.
-For Nix builds, the host's kernel is part of it, see below.
+For `host-vm` and Nix builds, the host's kernel is part of it, see below.
+Nested virtualization is on, so the guest also reaches KVM's emulation of
+virtualization instructions.
 
 ## Threat Model
 
@@ -28,7 +30,7 @@ What a manipulated agent can do, compared to the same agent on the host:
 | Read keys, keyrings, browser data, mail          | yes                  | no                                                |
 | Steal the private SSH key                        | yes                  | no: signatures only, each logged                  |
 | Become root via Nix `trusted-users`              | yes                  | no: untrusted nix-daemon proxy                    |
-| Run programs on the host                         | yes                  | only sandboxed: Nix builds                        |
+| Run programs on the host                         | yes                  | only sandboxed: `host-vm`, Nix builds             |
 | Keylogging, clipboard, desktop D-Bus             | yes                  | no                                                |
 | Persist on the host (shell rc, units, hooks)     | yes                  | only via the project, see below                   |
 | Delete or change files                           | all of `$HOME`       | writable shares only                              |
@@ -48,6 +50,7 @@ What a manipulated agent can do, compared to the same agent on the host:
 | virtiofs        | Claude's settings, sessions of the cwd     | Read-only. The guest copies them into its state              |
 | ssh-agent       | Signatures with your SSH key               | Never the key. Git signatures only, unless `--ssh`. Logged   |
 | vsock           | Ports forwarded with `--port`, `--publish` | Only the given ports, on the loopback interfaces             |
+| vsock           | `host-vm`: programs on the host, with KVM  | Sandbox: shares, `/dev/kvm`, private taps, seccomp. Logged   |
 | nix-daemon      | Builds on the host                         | As an untrusted user: no unsigned imports                    |
 | Network         | The host's network (passt)                 | Not the host's loopback services                             |
 | `gh`            | The `gh` login's token, or a dedicated one | All rights of the token. Not the rest of `~/.config/gh`      |
@@ -80,10 +83,14 @@ What a manipulated agent can do, compared to the same agent on the host:
   account, which stays valid after you revoke the token. Revoking the token
   also logs out `gh` on the host. A dedicated token in
   `~/.config/agent-vm/gh-token` limits this.
-- **The host's kernel is part of the boundary.** Nix builds run on the
-  host in namespace sandboxes. A kernel bug that they can reach lets the
-  agent escape. Nix builds may create user namespaces, and builds that
-  require the `kvm` system feature get `/dev/kvm`.
+- **The host's kernel is part of the boundary.** Programs started with
+  `host-vm` and Nix builds run on the host in namespace sandboxes. A kernel
+  bug that they can reach, e.g. via `/dev/kvm` or the tap devices, lets the
+  agent escape.
+  `host-vm` refuses user namespaces and syscalls that exploits often use.
+  Nix builds don't: they may create user namespaces, and builds that require
+  the `kvm` system feature get `/dev/kvm`. userfaultfd, which the NixOS
+  module allows by default, makes races in the kernel easier to exploit.
 - **Fixed-output Nix builds reach the host's loopback services.** Builds
   with a fixed output hash, e.g. downloads, run in the host's network
   namespace. The agent can use such a build to reach services that only

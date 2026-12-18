@@ -15,6 +15,9 @@ normal local session, but the agent only sees what you share. See
   terminal stops the VM and everything it started.
 - Same environment as on the host: user, UID, home path, shell, tools,
   dotfiles, the agents' global instructions, and Nix settings.
+- Passwordless `sudo`, rootless Podman (also as `docker`), and `/dev/kvm`
+  (nested virtualization) in the VM, for example for Cloud Hypervisor's
+  integration tests in their container.
 - Agent state (logins, sessions) lives in `~/.local/share/agent-vm/home/`,
   shared by all VMs. For Claude, each start imports the host's settings and
   the host's sessions of the current directory (one-way), so
@@ -55,6 +58,22 @@ normal local session, but the agent only sees what you share. See
   token enters the VM, not `~/.config/gh`.
 - Nix builds run on the host's nix-daemon as an untrusted user. This needs
   the NixOS module. Without it, `agent-vm` prints a hint.
+
+## VMs
+
+- VMs that the agent starts with `host-vm PROGRAM ARGS...` in the guest run
+  on the host. Any program works, e.g. Cloud Hypervisor or QEMU from Nix or
+  the agent's own builds of them.
+- The program sees what the guest sees (shares, `/nix/store`), plus
+  `/dev/kvm`. No user namespaces, and a seccomp filter. Each start is logged.
+- For networking tests, the programs of one agent VM share a private network
+  with the tap devices tap0-tap3, with the same addresses as with the
+  `dev-test-taps` module. Without root on the host, without other network,
+  and separate for each agent VM, so parallel agents don't collide.
+- The output goes to a log file in `/tmp/agent-vm/host-vms/<hostname>/`.
+  The program stops with `host-vm` and with the session.
+- The NixOS module allows userfaultfd for all users (`userfaultfd`), e.g.
+  for Cloud Hypervisor's on-demand restore of snapshots.
 
 ## Resources
 
