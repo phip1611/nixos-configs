@@ -29,6 +29,9 @@ echo "$AVM_USER:x:$AVM_UID:$AVM_GID::$AVM_HOME:/run/current-system/sw/bin/bash" 
 echo "$AVM_USER:*:1::::::" >>/etc/shadow
 # Passwordless sudo, see guest.nix.
 sed -i -E "s/^(wheel:[^:]*:[^:]*:)(.*)$/\1\2${AVM_USER}/" /etc/group
+# For rootless Podman.
+echo "$AVM_USER:100000:65536" >>/etc/subuid
+echo "$AVM_USER:100000:65536" >>/etc/subgid
 
 install -d -m 0700 -o "$AVM_UID" -g "$AVM_GID" "/run/user/$AVM_UID"
 

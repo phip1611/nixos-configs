@@ -35,5 +35,7 @@ instructions. Where they differ, these rules win:
   with `host-vm` too.
 - You have passwordless `sudo`. Changes outside the shared directories are
   lost when the VM stops.
+- Rootless Podman is available, also as `docker`. Images are kept in RAM and
+  are lost when the VM stops.
 - Missing Rust toolchains cannot be installed here. Ask the user to install
   them on the host.

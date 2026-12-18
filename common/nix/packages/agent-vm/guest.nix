@@ -211,6 +211,25 @@ in
   # host, as the host enforces all policies (shares, ssh-agent, ports, Nix).
   security.sudo.wheelNeedsPassword = false;
 
+  # Rootless Podman. Its storage lives in the guest's RAM: overlayfs can't
+  # use virtiofs as upper layer.
+  virtualisation.podman = {
+    enable = true;
+    # For scripts that call `docker`. There is no Docker socket.
+    dockerCompat = true;
+  };
+  virtualisation.containers = {
+    storage.settings.storage = {
+      driver = "overlay";
+      rootless_storage_path = "/var/tmp/containers/$USER";
+    };
+    # Sessions have no systemd user manager: sshd runs without PAM.
+    containersConf.settings.engine = {
+      cgroup_manager = "cgroupfs";
+      events_logger = "file";
+    };
+  };
+
   # VM-specific instructions for the agents, in addition to the user's.
   environment.etc."claude-code/CLAUDE.md".source = ./guest-AGENTS.md;
   # The system config: lower precedence than the user's ~/.codex/config.toml.
@@ -319,13 +338,17 @@ in
   # Connections are accepted early, but served only after the setup.
   systemd.services."sshd@" = {
     unitConfig.DefaultDependencies = false;
-    # Also the setuid wrappers, e.g. sudo.
+    # Also the setuid wrappers (sudo, newuidmap for Podman) and /var/tmp.
     after = [
       "agent-vm-setup.service"
       "suid-sgid-wrappers.service"
+      "systemd-tmpfiles-setup.service"
     ];
     requires = [ "agent-vm-setup.service" ];
-    wants = [ "suid-sgid-wrappers.service" ];
+    wants = [
+      "suid-sgid-wrappers.service"
+      "systemd-tmpfiles-setup.service"
+    ];
   };
   systemd.services."serial-getty@hvc0".enable = false;
   systemd.services."getty@tty1".enable = false;
