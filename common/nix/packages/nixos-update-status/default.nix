@@ -1,10 +1,12 @@
 {
   callPackage,
+  gnome-shell,
   lib,
   makeWrapper,
   python3,
   ruff,
   runCommand,
+  stdenvNoCC,
   # runtime deps
   dix,
   git,
@@ -28,6 +30,9 @@ let
           makeWrapper
           ruff
         ];
+        passthru = {
+          inherit gnomeExtension;
+        };
         meta = {
           description = "Shows whether the running NixOS system is up to date with its flake";
           mainProgram = "nixos-update-status";
@@ -50,5 +55,35 @@ let
           --prefix PATH : ${lib.makeBinPath deps}
       '';
 
+  metadata = lib.importJSON ./gnome-extension/metadata.json;
+  # GNOME Shell only loads an extension that lists its major version, and
+  # the source lists the minimum. As the extension is built with the same
+  # nixpkgs as GNOME Shell, it lists that version instead, so that newer
+  # GNOME releases load it without a change here.
+  shellVersion = lib.versions.major gnome-shell.version;
+  minShellVersion = lib.head metadata.shell-version;
+
+  gnomeExtension = stdenvNoCC.mkDerivation (finalAttrs: {
+    pname = "gnome-shell-extension-nixos-update-status";
+    version = "1";
+    src = ./gnome-extension;
+    passthru.extensionUuid = metadata.uuid;
+    metadataJson = builtins.toJSON (
+      metadata
+      // lib.optionalAttrs (lib.versionAtLeast shellVersion minShellVersion) {
+        shell-version = [ shellVersion ];
+      }
+    );
+    passAsFile = [ "metadataJson" ];
+    installPhase = ''
+      runHook preInstall
+      dir=$out/share/gnome-shell/extensions/${finalAttrs.passthru.extensionUuid}
+      mkdir -p $dir
+      cp -r . $dir
+      cp $metadataJsonPath $dir/metadata.json
+      substituteInPlace $dir/extension.js --replace-fail @cli@ ${lib.getExe cli}
+      runHook postInstall
+    '';
+  });
 in
 cli
