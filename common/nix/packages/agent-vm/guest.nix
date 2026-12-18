@@ -144,7 +144,6 @@ in
   nix.enable = false;
   networking.firewall.enable = false;
   networking.hostName = "agent-vm";
-  security.sudo.enable = false;
   services.timesyncd.enable = false;
   services.udisks2.enable = false;
   systemd.services.systemd-journal-flush.enable = false;
@@ -207,6 +206,10 @@ in
       exec ${lib.getExe agentVm} __host-vm "$@"
     '')
   ];
+
+  # The VM is the isolation boundary: root in the guest gains nothing on the
+  # host, as the host enforces all policies (shares, ssh-agent, ports, Nix).
+  security.sudo.wheelNeedsPassword = false;
 
   # VM-specific instructions for the agents, in addition to the user's.
   environment.etc."claude-code/CLAUDE.md".source = ./guest-AGENTS.md;
@@ -316,8 +319,13 @@ in
   # Connections are accepted early, but served only after the setup.
   systemd.services."sshd@" = {
     unitConfig.DefaultDependencies = false;
-    after = [ "agent-vm-setup.service" ];
+    # Also the setuid wrappers, e.g. sudo.
+    after = [
+      "agent-vm-setup.service"
+      "suid-sgid-wrappers.service"
+    ];
     requires = [ "agent-vm-setup.service" ];
+    wants = [ "suid-sgid-wrappers.service" ];
   };
   systemd.services."serial-getty@hvc0".enable = false;
   systemd.services."getty@tty1".enable = false;

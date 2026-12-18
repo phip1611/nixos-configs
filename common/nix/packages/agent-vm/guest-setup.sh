@@ -27,6 +27,8 @@ echo "127.0.0.2 $AVM_HOSTNAME" >>/etc/hosts
 getent group "$AVM_GID" >/dev/null || echo "avm:x:$AVM_GID:" >>/etc/group
 echo "$AVM_USER:x:$AVM_UID:$AVM_GID::$AVM_HOME:/run/current-system/sw/bin/bash" >>/etc/passwd
 echo "$AVM_USER:*:1::::::" >>/etc/shadow
+# Passwordless sudo, see guest.nix.
+sed -i -E "s/^(wheel:[^:]*:[^:]*:)(.*)$/\1\2${AVM_USER}/" /etc/group
 
 install -d -m 0700 -o "$AVM_UID" -g "$AVM_GID" "/run/user/$AVM_UID"
 

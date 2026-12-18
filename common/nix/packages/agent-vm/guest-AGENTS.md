@@ -33,5 +33,7 @@ instructions. Where they differ, these rules win:
   taps need at least 4, and as many vCPUs as queue pairs). This network has
   no internet, and this VM can't reach it: run tools such as `ping` or `ssh`
   with `host-vm` too.
+- You have passwordless `sudo`. Changes outside the shared directories are
+  lost when the VM stops.
 - Missing Rust toolchains cannot be installed here. Ask the user to install
   them on the host.
