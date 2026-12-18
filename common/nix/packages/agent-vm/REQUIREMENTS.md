@@ -31,6 +31,14 @@ normal local session, but the agent only sees what you share. See
 - The host's Rust toolchains are available read-only. The VM has its own
   cargo home.
 
+## Network and SSH
+
+- Same network as the host, except for the host's loopback services.
+- SSH via the host's ssh-agent: the key never enters the VM. Commits and tags
+  are signed with it. SSH logins, e.g. `git push` via SSH, need `--ssh`.
+  Without it, Git uses HTTPS for GitHub. Every use is logged:
+  `journalctl --user -t agent-vm`.
+
 ## Resources
 
 - The lowest CPU priority (nice). Under memory pressure, the kernel kills VMs
