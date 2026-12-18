@@ -11,6 +11,8 @@ There are the following major submodules available:
 - [bootitems](bootitems/README.md): Place various ready-to-use bootitems
   (kernels, initrds) in `/etc/bootitems` for OS development
 - [network-boot](network-boot/README.md): Configurations for network boot.
+- [nixos-update-status](nixos-update-status/README.md): shows whether the
+  system is up to date with its flake
 - [user-env](user-env/README.md): typical user-environment specific things,
   such as the shell and CLI tools
 - [overlays](overlays/README.md): common overlays
