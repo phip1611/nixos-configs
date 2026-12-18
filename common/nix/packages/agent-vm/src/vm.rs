@@ -248,8 +248,9 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         .arg(&plan.initrd)
         .arg("--cmdline")
         .arg(&plan.cmdline)
+        // Nested virtualization: /dev/kvm in the guest.
         .arg("--cpus")
-        .arg(format!("boot={}", plan.vcpus))
+        .arg(format!("boot={},nested=on", plan.vcpus))
         // Shared memory is required by virtiofs. Pages are only allocated
         // when the guest uses them. Transparent huge pages also need
         // `shmem_enabled` set to `advise` on the host, see the NixOS module.

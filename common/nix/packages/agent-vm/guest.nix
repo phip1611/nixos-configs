@@ -68,6 +68,10 @@ in
   boot.kernelModules = [
     "virtio_balloon"
     "vmw_vsock_virtio_transport"
+    # For /dev/kvm (nested virtualization). Only the one for the host's CPU
+    # vendor loads.
+    "kvm-amd"
+    "kvm-intel"
   ];
   # We use virtio-console instead of a serial port for performance reasons.
   boot.kernelParams = [
