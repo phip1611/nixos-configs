@@ -205,9 +205,11 @@ in
   systemd.services."sshd@" = {
     unitConfig.DefaultDependencies = false;
     # Without the default dependencies, the session would start before the
-    # setuid wrappers exist, e.g. /run/wrappers/bin/sudo.
+    # setuid wrappers exist, e.g. /run/wrappers/bin/sudo, and before Docker's
+    # socket listens.
     after = [
       "agent-vm-setup.service"
+      "docker.socket"
       "suid-sgid-wrappers.service"
     ];
     requires = [ "agent-vm-setup.service" ];
@@ -310,5 +312,22 @@ in
         ];
       }
     ];
+  };
+  # Rootful Docker, as on most hosts: unlike rootless containers, it can
+  # give containers the privileges of root, e.g. for hugepages or larger
+  # pipes. Root in the guest gains nothing on the host, see sudo above. Its
+  # storage lives in the guest's RAM: overlayfs can't use virtiofs as upper
+  # layer.
+  virtualisation.docker = {
+    enable = true;
+    # Starts on first use, via its socket.
+    enableOnBoot = false;
+  };
+  systemd.sockets.docker = {
+    # Listens right away instead of after sysinit.target, see `sshd@`.
+    unitConfig.DefaultDependencies = false;
+    # The user only exists at runtime, so NixOS can't add it to the docker
+    # group. Access to the socket is root in the guest, like sudo.
+    socketConfig.SocketMode = lib.mkForce "0666";
   };
 }
