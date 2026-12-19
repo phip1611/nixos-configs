@@ -52,6 +52,10 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   host's ssh-agent and builds to the host's nix-daemon. Without `--ssh`, the
   ssh-agent proxy only allows Git signatures, and Git in the guest uses
   HTTPS for GitHub.
+- **VMs:** the guest has `/dev/kvm` for nested VMs. Alternatively, `host-vm`
+  in the guest runs Cloud Hypervisor, QEMU, or own builds of them on the
+  host: in a bubblewrap sandbox with `/dev/kvm`, the guest's files, and a
+  private network with tap devices.
 - **Resources:** the VM runs in its own systemd scope with idle CPU and IO
   priority. Free page reporting returns unused guest memory to the host.
   The NixOS module enables transparent huge pages for shared memory that

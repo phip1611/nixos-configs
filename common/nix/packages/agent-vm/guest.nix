@@ -6,6 +6,7 @@
 # share that the host prepares for each VM. Thus, one guest closure serves all
 # users and sessions.
 {
+  agentVm,
   lib,
   pkgs,
   modulesPath,
@@ -92,6 +93,10 @@ in
   boot.kernelModules = [
     "virtio_balloon"
     "vmw_vsock_virtio_transport"
+    # For /dev/kvm (nested virtualization). Only the one for the host's CPU
+    # vendor loads.
+    "kvm-amd"
+    "kvm-intel"
   ];
   # virtio-console: an emulated serial port is slow and delays boot.
   boot.kernelParams = [
@@ -143,7 +148,6 @@ in
   nix.enable = false;
   networking.firewall.enable = false;
   networking.hostName = "agent-vm";
-  security.sudo.enable = false;
   services.timesyncd.enable = false;
   services.udisks2.enable = false;
   systemd.services.systemd-journal-flush.enable = false;
@@ -160,6 +164,13 @@ in
 
   # Like on the host: builds and file watchers need many open files.
   systemd.settings.Manager.DefaultLimitNOFILE = "524288";
+  # Pipes larger than 1 MiB, e.g. for Cloud Hypervisor's integration tests.
+  # Otherwise, only root outside of all user namespaces may create them,
+  # which rootless Podman can't provide.
+  boot.kernel.sysctl = {
+    "fs.pipe-max-size" = 33554432;
+    "fs.pipe-user-pages-soft" = 0;
+  };
 
   # The guest caches files it reads, including those from virtiofs. With all
   # host RAM, it never runs short of memory and keeps the cache forever, so
@@ -199,6 +210,36 @@ in
       . ${configDir}/profile.env
     fi
   '';
+
+  # Runs VMs on the host instead of nested in this VM, see `src/host_vm.rs`.
+  environment.systemPackages = [
+    (pkgs.writeShellScriptBin "host-vm" ''
+      exec ${lib.getExe agentVm} __host-vm "$@"
+    '')
+  ];
+
+  # The VM is the isolation boundary: root in the guest gains nothing on the
+  # host, as the host enforces all policies (shares, ssh-agent, ports, Nix).
+  security.sudo.wheelNeedsPassword = false;
+
+  # Rootless Podman. Its storage lives in the guest's RAM: overlayfs can't
+  # use virtiofs as upper layer.
+  virtualisation.podman = {
+    enable = true;
+    # For scripts that call `docker`. There is no Docker socket.
+    dockerCompat = true;
+  };
+  virtualisation.containers = {
+    storage.settings.storage = {
+      driver = "overlay";
+      rootless_storage_path = "/var/tmp/containers/$USER";
+    };
+    # Sessions have no systemd user manager: sshd runs without PAM.
+    containersConf.settings.engine = {
+      cgroup_manager = "cgroupfs";
+      events_logger = "file";
+    };
+  };
 
   # VM-specific instructions for the agents, in addition to the user's.
   environment.etc."claude-code/CLAUDE.md".source = ./guest-AGENTS.md;
@@ -308,8 +349,17 @@ in
   # Connections are accepted early, but served only after the setup.
   systemd.services."sshd@" = {
     unitConfig.DefaultDependencies = false;
-    after = [ "agent-vm-setup.service" ];
+    # Also the setuid wrappers (sudo, newuidmap for Podman) and /var/tmp.
+    after = [
+      "agent-vm-setup.service"
+      "suid-sgid-wrappers.service"
+      "systemd-tmpfiles-setup.service"
+    ];
     requires = [ "agent-vm-setup.service" ];
+    wants = [
+      "suid-sgid-wrappers.service"
+      "systemd-tmpfiles-setup.service"
+    ];
   };
   systemd.services."serial-getty@hvc0".enable = false;
   systemd.services."getty@tty1".enable = false;
