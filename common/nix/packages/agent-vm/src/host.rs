@@ -1,6 +1,8 @@
 //! The `agent-vm` command.
 
+use crate::banner::Banner;
 use crate::session::{self, User};
+use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{ports, vsock};
 use anyhow::{Context, Result, bail};
@@ -25,9 +27,17 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_NAME: usize = 24;
 
 /// Runs a shell, or ARGS as a command, in an isolated microVM.
+///
+/// The current directory, or its Git repository, is shared read-write.
 #[derive(Debug, Parser)]
 #[command(name = "agent-vm")]
 struct Cli {
+    /// Also share PATH read-only. Can be repeated.
+    #[arg(long = "dir-ro", value_name = "PATH")]
+    ro_dirs: Vec<PathBuf>,
+    /// Also share PATH read-write. Can be repeated.
+    #[arg(long = "dir-rw", value_name = "PATH")]
+    rw_dirs: Vec<PathBuf>,
     /// Show SSH details and keep the VM's logs.
     #[arg(long)]
     debug: bool,
@@ -45,7 +55,11 @@ struct Session {
     /// Sockets, logs, and SSH keys of this VM. Removed when the VM stops,
     /// unless --debug.
     run_dir: PathBuf,
-    /// When agent-vm started, for the boot time.
+    /// The directory agent-vm was started in. The session starts there.
+    cwd: PathBuf,
+    /// The host directories that the guest mounts.
+    shares: Vec<Share>,
+    /// When agent-vm started, for the banner and the boot time.
     start: Instant,
 }
 
@@ -55,21 +69,42 @@ pub fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
     let cwd = std::env::current_dir()?.canonicalize()?;
     // The PID stays the same in the scope: `systemd-run --scope` execs.
-    let name = format!("{}-{}", project_name(&cwd), std::process::id());
+    let name = format!(
+        "{}-{}",
+        project_name(&shares::project_dir(&cwd)),
+        std::process::id()
+    );
     vm::enter_scope(&name)?;
     // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
     // that spawned them, which must live as long as this process.
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(run(cli, name))
+    rt.block_on(run(cli, cwd, name))
 }
 
-/// Prepares the run dir, runs the VM, and cleans up in any case, also when a
-/// signal arrives.
-async fn run(cli: Cli, name: String) -> Result<ExitCode> {
+/// Plans the shares and the run dir, runs the VM, and cleans up in any
+/// case, also when a signal arrives.
+async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let start = Instant::now();
     let user = current_user()?;
+
+    let data_dir = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user.home.join(".local/share"));
+    let state_home = data_dir.join("agent-vm/home");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state_home)?;
+
+    let shares = shares::plan(&Inputs {
+        home: &user.home,
+        state_home: &state_home,
+        cwd: &cwd,
+        ro_dirs: &cli.ro_dirs,
+        rw_dirs: &cli.rw_dirs,
+    })?;
 
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     let run_dir = Path::new(&runtime_dir).join("agent-vm").join(&name);
@@ -81,6 +116,8 @@ async fn run(cli: Cli, name: String) -> Result<ExitCode> {
         cli,
         user,
         run_dir,
+        cwd,
+        shares,
         start,
     };
     // Ctrl-C while booting, closing the terminal, or SIGTERM stop the VM:
@@ -110,25 +147,38 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     let run_dir = &s.run_dir;
     let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
-    session::write(&config_dir, &s.user, &ssh_key)?;
+    let hostname = format!("agent-vm-{}", project_name(&shares::project_dir(&s.cwd)));
+    let tags = session::write(&config_dir, &s.user, &hostname, &s.shares, &ssh_key)?;
 
     let guest =
         PathBuf::from(std::env::var_os("AGENT_VM_GUEST").context("AGENT_VM_GUEST is not set")?);
     let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
-    let filesystems = vec![
+    let mut filesystems = vec![
         Filesystem {
             tag: "nix-store".into(),
             dir: "/nix/store".into(),
             socket: run_dir.join("fs-nix-store.sock"),
             readonly: true,
+            // Store paths never change.
+            cache_fully: true,
         },
         Filesystem {
             tag: "config".into(),
             dir: config_dir.clone(),
             socket: run_dir.join("fs-config.sock"),
             readonly: true,
+            cache_fully: false,
         },
     ];
+    for (share, tag) in s.shares.iter().zip(tags) {
+        filesystems.push(Filesystem {
+            socket: run_dir.join(format!("fs-{tag}.sock")),
+            tag,
+            dir: share.host.clone(),
+            readonly: !share.writable,
+            cache_fully: share.rarely_changes,
+        });
+    }
     let vsock_path = run_dir.join("vsock.sock");
     let plan = Plan {
         vsock: vsock_path.clone(),
@@ -144,9 +194,25 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         console_log: s.cli.debug,
     };
 
+    let banner = Banner::new(
+        s.start,
+        format!("{} CPUs · {} GiB", plan.vcpus, plan.memory_mib / 1024),
+    );
+    let writable: Vec<_> = s
+        .shares
+        .iter()
+        .filter(|sh| {
+            sh.writable && sh.host == sh.guest && sh.guest != Path::new(shares::SHARED_TMP)
+        })
+        .map(|sh| tilde(&sh.guest, &s.user.home))
+        .collect();
     let mut vm = Vm::start(plan).await?;
     let result = async {
-        wait_until_ready(&mut vm, &vsock_path, run_dir).await?;
+        if let Err(e) = wait_until_ready(&mut vm, &vsock_path, run_dir, &banner).await {
+            banner.clear();
+            return Err(e);
+        }
+        banner.ready(&writable.join(", "));
         if s.cli.debug {
             eprintln!("agent-vm: ready after {:?}", s.start.elapsed());
         }
@@ -159,9 +225,15 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
 
 /// Waits until the guest's sshd accepts vsock connections. Fails if the VM
 /// stops or doesn't boot in time.
-async fn wait_until_ready(vm: &mut Vm, vsock_path: &Path, run_dir: &Path) -> Result<()> {
+async fn wait_until_ready(
+    vm: &mut Vm,
+    vsock_path: &Path,
+    run_dir: &Path,
+    banner: &Banner,
+) -> Result<()> {
     let deadline = Instant::now() + BOOT_TIMEOUT;
     loop {
+        banner.tick();
         if let Some(status) = vm.try_wait()? {
             bail!(
                 "the VM stopped during boot ({status})\n{}",
@@ -190,8 +262,8 @@ fn log_tails(run_dir: &Path) -> String {
     out
 }
 
-/// Runs a shell or a command in the guest via SSH over vsock. Returns its
-/// exit code.
+/// Runs a shell or a command in the guest via SSH over vsock, in the
+/// current directory. Returns its exit code.
 async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode> {
     let exe = std::env::current_exe()?;
     let proxy = format!(
@@ -201,7 +273,7 @@ async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode>
         ports::SSH
     );
     let cli = &s.cli;
-    let mut remote = String::from("exec");
+    let mut remote = format!("cd -- {} && exec", quote(s.cwd.as_os_str())?);
     if cli.args.is_empty() {
         remote.push_str(r#" "$SHELL" -l"#);
     }
@@ -219,13 +291,15 @@ async fn run_ssh(s: &Session, key: &Path, vsock_path: &Path) -> Result<ExitCode>
         "UserKnownHostsFile={}",
         key.with_file_name("known_hosts").display()
     );
-    // `-F /dev/null`: no user or system ssh config.
+    // `-F /dev/null`: no user or system ssh config. The terminal's color
+    // support goes to the VM.
     let mut cmd = Command::new("ssh");
     cmd.args(["-F", "/dev/null", "-i"]).arg(key);
     for opt in [
         log_level,
         "IdentityAgent=none",
         "StrictHostKeyChecking=yes",
+        "SendEnv=COLORTERM",
         &known_hosts,
         &proxy,
     ] {
@@ -283,7 +357,15 @@ fn current_user() -> Result<User> {
     })
 }
 
-/// The name of a directory, usable in file and unit names.
+/// Shows paths in the home directory as `~/...`.
+fn tilde(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// The name of a directory, usable in host and unit names.
 fn project_name(dir: &Path) -> String {
     dir.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -342,8 +424,9 @@ mod tests {
     /// The command's own options must reach the command, not clap.
     #[test]
     fn command_arguments_pass_through() {
-        let cli = Cli::try_parse_from(["agent-vm", "-x", "--flag"])
+        let cli = Cli::try_parse_from(["agent-vm", "--dir-ro", "/a", "-x", "--flag"])
             .expect("unknown options should be passed to the command");
+        assert_eq!(cli.ro_dirs, [PathBuf::from("/a")]);
         assert_eq!(cli.args, ["-x", "--flag"]);
     }
 }
