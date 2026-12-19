@@ -24,6 +24,8 @@ pub struct User {
 
 /// What the guest may use on the host, besides its shares.
 pub struct Access<'a> {
+    /// The host provides its nix-daemon proxy.
+    pub nix_daemon: bool,
     /// SSH logins via the host's ssh-agent (`--ssh`).
     pub ssh: bool,
     /// Host services reachable in the guest (`--port`).
@@ -119,6 +121,21 @@ pub fn write(
         }
     }
 
+    // Nix behaves as on the host: client settings (e.g. experimental
+    // features), and the same nixpkgs for `nixpkgs#...` and `<nixpkgs>`.
+    // Settings that only the daemon uses have no effect for an untrusted
+    // user.
+    for file in NIX_FILES {
+        let src = Path::new("/etc/nix").join(file);
+        if src.is_file() {
+            fs::copy(&src, dir.join(file))?;
+        }
+    }
+    if access.nix_daemon {
+        // Tells the guest to forward its nix-daemon socket to the host.
+        fs::write(dir.join("nix-daemon"), "")?;
+    }
+
     // The guest side of the port forwards: direction and guest port, one
     // `socat` each.
     let mut forwards = String::new();
@@ -131,7 +148,10 @@ pub fn write(
     fs::write(dir.join("forwards"), forwards)?;
 
     // Environment for the user's sessions, sourced by `/etc/profile`.
-    let profile = [("TZ", timezone())];
+    let profile = [
+        ("NIX_PATH", std::env::var("NIX_PATH").ok()),
+        ("TZ", timezone()),
+    ];
     let mut profile_env = String::new();
     for (key, value) in profile {
         if let Some(value) = value {
@@ -141,6 +161,9 @@ pub fn write(
     fs::write(dir.join("profile.env"), profile_env)?;
     Ok(tags)
 }
+
+/// Files from the host's `/etc/nix` that the guest gets.
+const NIX_FILES: &[&str] = &["nix.conf", "registry.json"];
 
 /// The host name of every VM in `known_hosts`.
 pub const SSH_HOST_ALIAS: &str = "agent-vm";

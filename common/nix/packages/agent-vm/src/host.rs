@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 use tokio::process::Command;
 use tokio::signal::unix::{SignalKind, signal};
 
+/// Provided by the NixOS module: a nix-daemon proxy that connects as an
+/// untrusted user. Without it, Nix is not available in the VM.
+const NIX_DAEMON_SOCKET: &str = "/run/agent-vm/nix-daemon.socket";
 /// How long the guest may take until its sshd accepts connections.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Maximum length of the project part of a VM's name. The VM's sockets are
@@ -165,6 +168,13 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
     let ssh_key = run_dir.join("ssh_key");
     let config_dir = run_dir.join("config");
     let hostname = format!("agent-vm-{}", project_name(&shares::project_dir(&s.cwd)));
+    let nix_daemon_socket = Some(PathBuf::from(NIX_DAEMON_SOCKET)).filter(|p| p.exists());
+    if nix_daemon_socket.is_none() {
+        eprintln!(
+            "agent-vm: Nix is not available in the VM: {NIX_DAEMON_SOCKET} is missing, \
+             which the NixOS module provides"
+        );
+    }
     let tags = session::write(
         &config_dir,
         &s.user,
@@ -172,6 +182,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         &s.shares,
         &ssh_key,
         &Access {
+            nix_daemon: nix_daemon_socket.is_some(),
             ssh: s.cli.ssh,
             forward_into_guest: &s.cli.forward_into_guest,
             forward_out_of_guest: &s.cli.forward_out_of_guest,
@@ -224,6 +235,7 @@ async fn run_vm(s: &Session) -> Result<ExitCode> {
         ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
         allow_ssh: s.cli.ssh,
         known_hosts: s.user.home.join(".ssh/known_hosts"),
+        nix_daemon_socket,
         forward_into_guest: s.cli.forward_into_guest.clone(),
         forward_out_of_guest: s.cli.forward_out_of_guest.clone(),
         console_log: s.cli.debug,

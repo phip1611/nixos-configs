@@ -1,5 +1,6 @@
 //! Runs the VM with Cloud Hypervisor, a virtiofsd for each share, passt for the
-//! network, and the host services for the guest (ssh-agent, port forwards).
+//! network, and the host services for the guest (ssh-agent, nix-daemon, port
+//! forwards).
 
 use crate::forward::{self, Forward};
 use crate::{agent, journal, ports, vsock};
@@ -83,6 +84,8 @@ pub struct Plan {
     pub allow_ssh: bool,
     /// The user's `known_hosts`, to log which host a login is for.
     pub known_hosts: PathBuf,
+    /// The nix-daemon proxy of the NixOS module. None if it has none.
+    pub nix_daemon_socket: Option<PathBuf>,
     /// Host services reachable in the guest (`--port`).
     pub forward_into_guest: Vec<Forward>,
     /// Guest services reachable on the host (`--publish`).
@@ -121,6 +124,9 @@ impl Vm {
     pub async fn start(plan: Plan) -> Result<Self> {
         if let Some(upstream) = &plan.ssh_auth_sock {
             serve_ssh_agent(&plan, upstream.clone())?;
+        }
+        if let Some(nix) = &plan.nix_daemon_socket {
+            std::os::unix::fs::symlink(nix, vsock::listener_path(&plan.vsock, ports::NIX_DAEMON))?;
         }
         for &f in &plan.forward_into_guest {
             forward::serve_into_guest(&plan.name, &plan.vsock, f)?;
