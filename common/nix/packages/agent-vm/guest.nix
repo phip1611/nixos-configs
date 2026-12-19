@@ -15,12 +15,57 @@
 let
   configDir = "/run/agent-vm/config";
 
+  # vsock ports of host services. Must match `src/ports.rs`.
+  ports = {
+    sshAgent = 1026;
+    forwardIntoGuest = 65536;
+    forwardOutOfGuest = 131072;
+  };
+
+  # Forwards a guest Unix socket to a host vsock port.
+  mkSocketForward = description: path: port: {
+    inherit description;
+    unitConfig.DefaultDependencies = false;
+    after = [ "agent-vm-setup.service" ];
+    requires = [ "agent-vm-setup.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${dirOf path}";
+      ExecStart = "${lib.getExe pkgs.socat} UNIX-LISTEN:${path},fork,mode=0666 VSOCK-CONNECT:2:${toString port}";
+      Restart = "always";
+    };
+  };
+
+  # The guest side of one port forward. The instance is `<direction>-<port>`,
+  # see `src/forward.rs`.
+  portForward = pkgs.writeShellApplication {
+    name = "agent-vm-port";
+    runtimeInputs = [ pkgs.socat ];
+    text = ''
+      direction=''${1%-*}
+      port=''${1#*-}
+      case $direction in
+      into)
+        exec socat TCP-LISTEN:"$port",bind=127.0.0.1,fork,reuseaddr \
+          VSOCK-CONNECT:2:$((${toString ports.forwardIntoGuest} + port))
+        ;;
+      out)
+        exec socat VSOCK-LISTEN:$((${toString ports.forwardOutOfGuest} + port)),fork \
+          TCP:127.0.0.1:"$port"
+        ;;
+      esac
+      echo "unknown direction: $direction" >&2
+      exit 1
+    '';
+  };
+
   setupScript = pkgs.writeShellApplication {
     name = "agent-vm-setup";
     runtimeInputs = with pkgs; [
       bash
       coreutils
       getent
+      systemd
       util-linux
     ];
     text = builtins.readFile ./guest-setup.sh;
@@ -137,6 +182,7 @@ in
     };
   };
 
+  environment.variables.SSH_AUTH_SOCK = "/run/agent-vm/ssh-agent.sock";
   # Host tools: the host user profile is linked to /etc/profiles/per-user
   # during setup, which is in PATH by default. The host system profile and
   # host cargo-installed tools come last.
@@ -162,6 +208,45 @@ in
       StandardOutput = "journal+console";
     };
   };
+
+  # passt on the host provides the network, including DHCP and DNS with
+  # the host's search domains.
+  networking.useNetworkd = true;
+  networking.useDHCP = false;
+  systemd.network.networks."10-passt" = {
+    matchConfig.Type = "ether";
+    networkConfig.DHCP = "yes";
+    # The host's search domains, e.g. for short tailnet names.
+    dhcpV4Config.UseDomains = true;
+    ipv6AcceptRAConfig.UseDomains = true;
+  };
+  # Nothing waits for the network. The agent only needs it once it runs.
+  systemd.network.wait-online.enable = false;
+
+  systemd.services.agent-vm-ssh-agent =
+    mkSocketForward "Forward the ssh-agent socket to the host" "/run/agent-vm/ssh-agent.sock"
+      ports.sshAgent;
+
+  # Started by guest-setup.sh for each port forward (--port, --publish).
+  systemd.services."agent-vm-port@" = {
+    description = "Forward TCP port %i between host and guest";
+    unitConfig.DefaultDependencies = false;
+    serviceConfig = {
+      ExecStart = "${lib.getExe portForward} %i";
+      Restart = "always";
+    };
+  };
+
+  # Without --ssh, the host's ssh-agent refuses logins. GitHub then works
+  # via HTTPS and the GitHub token, see guest-setup.sh.
+  environment.etc."agent-vm/github-https.gitconfig".text = ''
+    [url "https://github.com/"]
+      insteadOf = git@github.com:
+      insteadOf = ssh://git@github.com/
+    [credential "https://github.com"]
+      helper =
+      helper = !gh auth git-credential
+  '';
 
   # The host connects via vsock. Authentication uses a per-VM key.
   services.openssh = {

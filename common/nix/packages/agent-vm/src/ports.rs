@@ -2,3 +2,10 @@
 
 /// sshd in the guest. The host connects to it.
 pub const SSH: u32 = 22;
+/// ssh-agent proxy on the host, see `agent.rs`.
+pub const SSH_AGENT: u32 = 1026;
+/// `--port`: the guest connects to this plus the guest port. Above all
+/// fixed ports and the TCP port range, so the sums never collide.
+pub const FORWARD_INTO_GUEST: u32 = 0x10000;
+/// `--publish`: the host connects to this plus the guest port.
+pub const FORWARD_OUT_OF_GUEST: u32 = 0x20000;

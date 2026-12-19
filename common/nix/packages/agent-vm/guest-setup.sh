@@ -56,6 +56,27 @@ if [ -n "$AVM_HM_FILES" ]; then
     --no-preserve=mode "$AVM_HM_FILES/." "$AVM_HOME/"
 fi
 
+# Public keys and known_hosts for SSH and commit signing. The private key
+# stays on the host.
+shopt -s nullglob
+ssh_files=("$config"/ssh/*)
+if [ ${#ssh_files[@]} -gt 0 ]; then
+  as_user mkdir -p -m 0700 "$AVM_HOME/.ssh"
+  as_user cp -f "${ssh_files[@]}" "$AVM_HOME/.ssh/"
+fi
+
+# Without --ssh, the host's ssh-agent refuses SSH logins. Use HTTPS and the
+# GitHub token for GitHub instead, so that fetch and push keep working.
+if [ "$AVM_SSH" != 1 ]; then
+  ln -sfn /etc/agent-vm/github-https.gitconfig /etc/gitconfig
+fi
+
+# Port forwards (--port, --publish). --no-block: this unit is still
+# starting.
+while read -r direction port; do
+  systemctl start --no-block "agent-vm-port@$direction-$port.service"
+done <"$config/forwards"
+
 # sshd starts before systemd-tmpfiles, so create its privilege separation
 # directory here.
 install -d -m 0555 /var/empty

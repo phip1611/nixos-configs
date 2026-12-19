@@ -1,11 +1,16 @@
-//! Runs the VM with Cloud Hypervisor and a virtiofsd for each share.
+//! Runs the VM with Cloud Hypervisor, a virtiofsd for each share, passt for the
+//! network, and the host services for the guest (ssh-agent, port forwards).
 
+use crate::forward::{self, Forward};
+use crate::{agent, journal, ports, vsock};
 use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::net::UnixListener;
 use tokio::process::{Child, Command};
 
 /// The lowest priority, for this process and its children.
@@ -48,12 +53,16 @@ pub fn enter_scope(name: &str) -> Result<()> {
 
 /// Everything needed to start one VM.
 pub struct Plan {
+    /// The session name, for logs.
+    pub name: String,
     /// Cloud Hypervisor's hybrid vsock socket, see `vsock.rs`.
     pub vsock: PathBuf,
     /// Where the logs of Cloud Hypervisor and the helpers go.
     pub log_dir: PathBuf,
     /// One virtiofsd each.
     pub filesystems: Vec<Filesystem>,
+    /// vhost-user socket of passt.
+    pub net_socket: PathBuf,
     /// The guest's kernel.
     pub kernel: PathBuf,
     /// The guest's initrd.
@@ -68,6 +77,16 @@ pub struct Plan {
     pub uid: u32,
     /// The host user's GID, for virtiofsd's ID mapping.
     pub gid: u32,
+    /// The host's ssh-agent. None if it has none.
+    pub ssh_auth_sock: Option<PathBuf>,
+    /// Allow SSH logins and all signatures, not only Git signatures.
+    pub allow_ssh: bool,
+    /// The user's `known_hosts`, to log which host a login is for.
+    pub known_hosts: PathBuf,
+    /// Host services reachable in the guest (`--port`).
+    pub forward_into_guest: Vec<Forward>,
+    /// Guest services reachable on the host (`--publish`).
+    pub forward_out_of_guest: Vec<Forward>,
     /// Write the guest's console to `log_dir`.
     pub console_log: bool,
 }
@@ -91,17 +110,30 @@ pub struct Filesystem {
 /// A running VM. Its processes die with the host process.
 pub struct Vm {
     cloud_hypervisor: Child,
-    /// One virtiofsd per share.
+    /// passt and one virtiofsd per share.
     _helpers: Vec<Child>,
 }
 
 impl Vm {
-    /// Starts one virtiofsd per share, and then Cloud Hypervisor.
+    /// Starts the host services for the guest (ssh-agent, nix-daemon, port
+    /// forwards), one virtiofsd per share, passt, and then Cloud
+    /// Hypervisor.
     pub async fn start(plan: Plan) -> Result<Self> {
-        let mut helpers = Vec::new();
+        if let Some(upstream) = &plan.ssh_auth_sock {
+            serve_ssh_agent(&plan, upstream.clone())?;
+        }
+        for &f in &plan.forward_into_guest {
+            forward::serve_into_guest(&plan.name, &plan.vsock, f)?;
+        }
+        for &f in &plan.forward_out_of_guest {
+            forward::serve_out_of_guest(&plan.name, &plan.vsock, f).await?;
+        }
+
+        let mut helpers = vec![spawn_passt(&plan)?];
         for fs in &plan.filesystems {
             helpers.push(spawn_virtiofsd(&plan, fs)?);
         }
+        wait_for_socket(&plan.net_socket).await?;
         for fs in &plan.filesystems {
             wait_for_socket(&fs.socket).await?;
         }
@@ -116,10 +148,58 @@ impl Vm {
         Ok(self.cloud_hypervisor.try_wait()?)
     }
 
-    /// Stops the VM. virtiofsd exits with it.
+    /// Stops the VM. virtiofsd and passt exit with it.
     pub async fn stop(mut self) {
         let _ = self.cloud_hypervisor.kill().await;
     }
+}
+
+/// Serves the guest's ssh-agent connections. Errors go to the journal.
+fn serve_ssh_agent(plan: &Plan, upstream: PathBuf) -> Result<()> {
+    let listener = UnixListener::bind(vsock::listener_path(&plan.vsock, ports::SSH_AGENT))?;
+    let (name, known_hosts) = (plan.name.clone(), Arc::new(plan.known_hosts.clone()));
+    let allow_ssh = plan.allow_ssh;
+    let upstream = Arc::new(upstream);
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (name, upstream, known_hosts) =
+                (name.clone(), upstream.clone(), known_hosts.clone());
+            tokio::spawn(async move {
+                if let Err(e) =
+                    agent::handle(name.clone(), stream, &upstream, &known_hosts, allow_ssh).await
+                {
+                    journal::log(&name, &format!("ssh-agent: {e:#}"));
+                }
+            });
+        }
+    });
+    Ok(())
+}
+
+/// The guest's DNS server. passt forwards it to the host's resolver, which
+/// also knows tailnet names (MagicDNS). Link-local, so it can't collide with
+/// a real network.
+const GUEST_DNS: &str = "169.254.1.53";
+/// The host's resolver: systemd-resolved, see resolved.conf(5).
+const HOST_DNS: &str = "127.0.0.53";
+
+/// The VM's network: like the host's, but without access to the host's
+/// loopback services (`--no-map-gw`), except for DNS.
+fn spawn_passt(plan: &Plan) -> Result<Child> {
+    let mut cmd = Command::new("passt");
+    cmd.args(["--vhost-user", "--foreground", "--quiet", "--one-off"])
+        .arg("--no-map-gw")
+        .args([
+            "--dns",
+            GUEST_DNS,
+            "--dns-forward",
+            GUEST_DNS,
+            "--dns-host",
+            HOST_DNS,
+        ])
+        .arg("--socket")
+        .arg(&plan.net_socket);
+    spawn(cmd, &plan.log_dir.join("passt.log"))
 }
 
 /// Starts an unprivileged, sandboxed virtiofsd for one share.
@@ -185,6 +265,11 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
             true => format!("file={}", plan.log_dir.join("console.log").display()),
             false => "off".into(),
         })
+        .arg("--net")
+        .arg(format!(
+            "vhost_user=true,socket={},vhost_mode=client",
+            plan.net_socket.display()
+        ))
         .arg("--vsock")
         .arg(format!("cid=3,socket={}", plan.vsock.display()))
         .arg("--fs");
