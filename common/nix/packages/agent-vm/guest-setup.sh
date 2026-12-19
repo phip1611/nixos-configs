@@ -11,7 +11,13 @@ mount -t virtiofs -o ro config "$config"
 # shellcheck source=/dev/null
 . "$config/session.env"
 
-# The hostname tells VMs apart, e.g. in the shell prompt.
+# Claude Code names files in the shared state by PID. All VMs boot the same
+# way, so their PIDs would collide. Start each VM at a random PID instead,
+# in the range up to the kernel's maximum on 64-bit.
+echo 4194304 >/proc/sys/kernel/pid_max
+echo $((10000 + RANDOM * 64)) >/proc/sys/kernel/ns_last_pid
+
+# The hostname tells VMs apart, e.g. in Remote Control session names.
 echo "$AVM_HOSTNAME" >/proc/sys/kernel/hostname
 cp --remove-destination "$(readlink -f /etc/hosts)" /etc/hosts
 echo "127.0.0.2 $AVM_HOSTNAME" >>/etc/hosts
@@ -46,7 +52,7 @@ if [ -n "$AVM_HOST_SYSTEM" ]; then
   ln -sfn "$AVM_HOST_SYSTEM" /run/agent-vm/host-system
 fi
 
-# The host's home-manager files (dotfiles), as symlinks.
+# The host's home-manager files (dotfiles, global CLAUDE.md), as symlinks.
 # They always follow the host's current generation and replace changes made
 # in the VM.
 if [ -n "$AVM_HM_FILES" ]; then
@@ -54,6 +60,35 @@ if [ -n "$AVM_HM_FILES" ]; then
   # the store, and the next start couldn't update the links inside them.
   as_user cp -r --symbolic-link --no-dereference --remove-destination \
     --no-preserve=mode "$AVM_HM_FILES/." "$AVM_HOME/"
+fi
+
+# The host's Claude settings, and its sessions of the current directory, so
+# that `claude --resume` can continue them. The guest copies them, not the
+# host: the VM controls its home and could plant symlinks there. A session
+# that the VM continued keeps the VM's version: copy only what the VM lacks,
+# or what the host only appended to (sessions are append-only logs).
+if [ -f "$config/claude-settings.json" ]; then
+  as_user mkdir -p "$AVM_HOME/.claude"
+  as_user cp --remove-destination "$config/claude-settings.json" \
+    "$AVM_HOME/.claude/settings.json"
+fi
+if [ -d /run/agent-vm/host-sessions ]; then
+  # The inner script expands its variables itself.
+  # shellcheck disable=SC2016
+  as_user env DST="$AVM_HOME/.claude/projects/$AVM_PROJECT_KEY" bash -c '
+    cd /run/agent-vm/host-sessions
+    find . -type f -printf "%P\0" |
+      while IFS= read -r -d "" f; do
+        if [ -e "$DST/$f" ]; then
+          len=$(stat -c %s "$DST/$f")
+          if [ "$(stat -c %s "$f")" -le "$len" ] || ! cmp -s -n "$len" "$f" "$DST/$f"; then
+            continue
+          fi
+        fi
+        mkdir -p "$(dirname "$DST/$f")"
+        cp "$f" "$DST/$f"
+      done
+  '
 fi
 
 mkdir -p /etc/nix

@@ -1,4 +1,5 @@
-//! agent-vm: runs a coding agent in an isolated Cloud Hypervisor microVM.
+//! agent-vm: runs a coding agent (Claude Code, Codex, or opencode) in an
+//! isolated Cloud Hypervisor microVM.
 //!
 //! See REQUIREMENTS.md and SECURITY.md for what it does and why, and
 //! README.md for an overview of how it works.
@@ -11,8 +12,7 @@
 //!    virtiofsd per share, passt, and Cloud Hypervisor (`vm`),
 //! 3. serves the guest's ssh-agent connections (`agent`, `journal`) and
 //!    port forwards (`forward`), and
-//! 4. runs a shell or a command in the guest via SSH over vsock (`host`,
-//!    `vsock`).
+//! 4. runs the agent in the guest via SSH over vsock (`host`, `vsock`).
 //!
 //! The guest is a NixOS system (`guest.nix`). At boot, `guest-setup.sh`
 //! reads the per-VM config and sets up the user and the mounts.

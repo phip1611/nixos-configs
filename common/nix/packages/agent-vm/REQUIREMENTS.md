@@ -6,13 +6,20 @@ normal local session, but the agent only sees what you share. See
 
 ## Session
 
+- Agents: Claude Code (`claude-vm`), Codex (`codex-vm`), and opencode
+  (`opencode-vm`), like all tools from the host. The NixOS module installs
+  each enabled agent from nixpkgs-unstable, with its command. Each gets the
+  VM's rules (`/tmp`, writable directories, network) in addition to the
+  user's instructions.
 - One VM per call, several at once. Ready in about 4 s. Closing the
   terminal stops the VM and everything it started.
 - Same environment as on the host: user, UID, home path, shell, tools,
-  dotfiles, and Nix settings.
-- The VM's home directory is `~/.local/share/agent-vm/home/`, shared by all
-  VMs.
-- Each VM's hostname is `agent-vm-<project>`.
+  dotfiles, the agents' global instructions, and Nix settings.
+- Agent state (logins, sessions) lives in `~/.local/share/agent-vm/home/`,
+  shared by all VMs. For Claude, each start imports the host's settings and
+  the host's sessions of the current directory (one-way), so
+  `claude-vm --resume` can continue them.
+- Remote Control works. Each VM's hostname is `agent-vm-<project>`.
 - No config file. vCPUs and memory follow the host (`nproc`, all RAM).
   System-wide defaults come from the NixOS module.
 
@@ -23,8 +30,9 @@ normal local session, but the agent only sees what you share. See
   worktree, the whole repository and its Git directory are writable.
 - Never shared: `/`, `$HOME`, and anything that contains or lies inside
   secrets or code the host runs (`~/.ssh`, `~/.gnupg`,
-  `~/.local/share/keyrings`, `~/.claude`, `~/.config/gh`, `~/.cargo`,
-  `~/.rustup`, the VM state).
+  `~/.local/share/keyrings`, `~/.claude`, `~/.codex`, opencode's
+  directories, `~/.config/gh`, `~/.cargo`, `~/.rustup`, `~/.config/agent-vm`,
+  the VM state).
 - `/tmp/agent-vm/` is shared by all VMs at the same path: for Git worktrees
   and to exchange files between agents. The rest of the guest's `/tmp` is
   lost when the VM stops.
@@ -40,8 +48,11 @@ normal local session, but the agent only sees what you share. See
   reachable on the host's `127.0.0.1`. TCP only.
 - SSH via the host's ssh-agent: the key never enters the VM. Commits and tags
   are signed with it. SSH logins, e.g. `git push` via SSH, need `--ssh`.
-  Without it, Git uses HTTPS for GitHub. Every use is logged:
-  `journalctl --user -t agent-vm`.
+  Without it, Git uses HTTPS and the GitHub token for GitHub. Every use is
+  logged: `journalctl --user -t agent-vm`.
+- `gh` and Git over HTTPS use the token of the host's `gh` login, or a
+  dedicated token from `~/.config/agent-vm/gh-token` if it exists. Only the
+  token enters the VM, not `~/.config/gh`.
 - Nix builds run on the host's nix-daemon as an untrusted user. This needs
   the NixOS module. Without it, `agent-vm` prints a hint.
 
@@ -53,3 +64,9 @@ normal local session, but the agent only sees what you share. See
   host.
 - The NixOS module sets the host's transparent huge pages for shared memory
   (`shmem_enabled`) to `advise`, for faster VMs.
+
+## Not Supported
+
+- Claude Code's local session messaging between VMs. Several agents in one
+  VM work as usual.
+- Pasting images, IDE integrations, Claude in Chrome, and GUI applications.

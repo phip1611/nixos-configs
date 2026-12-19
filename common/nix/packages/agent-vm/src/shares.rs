@@ -11,6 +11,9 @@ pub const SHARED_TMP: &str = "/tmp/agent-vm";
 /// Where the host's `~/.cargo/bin` appears in the guest. Must match
 /// `guest.nix`.
 const HOST_CARGO_BIN: &str = "/run/agent-vm/host-cargo-bin";
+/// Where the host's Claude sessions of the current directory appear in the
+/// guest. `guest-setup.sh` imports them.
+const HOST_SESSIONS: &str = "/run/agent-vm/host-sessions";
 
 /// A host directory that the guest mounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,9 +55,13 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
     let protected = [
         home.join(".cargo"),
         home.join(".claude"),
+        home.join(".codex"),
+        home.join(".config/agent-vm"),
         home.join(".config/gh"),
+        home.join(".config/opencode"),
         home.join(".gnupg"),
         home.join(".local/share/keyrings"),
+        home.join(".local/share/opencode"),
         home.join(".rustup"),
         home.join(".ssh"),
         inputs.state_home.to_owned(),
@@ -130,10 +137,33 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
             rarely_changes: true,
         });
     }
+    let skills = home.join(".claude/skills");
+    if skills.is_dir() {
+        shares.push(Share::same_path(skills, false));
+    }
+    let sessions = home.join(".claude/projects").join(project_key(inputs.cwd));
+    if sessions.is_dir() {
+        shares.push(Share {
+            host: sessions,
+            guest: HOST_SESSIONS.into(),
+            writable: false,
+            rarely_changes: false,
+        });
+    }
 
     // Parents first, so that children are mounted on top of them.
     shares.sort_by_key(|s| s.guest.components().count());
     Ok(shares)
+}
+
+/// Claude Code's directory name for a project in `~/.claude/projects`: the
+/// absolute path with every character except ASCII letters and digits
+/// replaced by `-`.
+pub fn project_key(cwd: &Path) -> String {
+    cwd.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
 }
 
 /// Adds `dir` unless a share already makes it at least as accessible.
@@ -240,6 +270,14 @@ fn read_small(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_key_matches_claude_code() {
+        assert_eq!(
+            project_key(Path::new("/home/user/my.project-1")),
+            "-home-user-my-project-1"
+        );
+    }
 
     #[test]
     fn covered_shares_are_skipped() {
