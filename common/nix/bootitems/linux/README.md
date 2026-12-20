@@ -37,9 +37,13 @@ to use not less than 700MB of RAM.
 
 Everything from minimal initrd plus:
 
-- curl
-- usbutils
-- pciutils
+- curl, ethtool, and iperf3
+- cpuid, msr-tools, and numactl
+- dmidecode, pciutils, and usbutils
+- htop, memtouch, strace, and stress-ng
+- `lsblk` and `lscpu`
+- kexec-tools
+- `e2fsck`, `mkfs.ext4`, and `resize2fs`
 
 ## Kernel
 

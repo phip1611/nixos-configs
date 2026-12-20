@@ -129,15 +129,31 @@ let
         ];
       };
 
+      # To create and check ext4 file systems on test disks.
+      e2fsprogs-reduced = pickBinsFromPkgs {
+        pkg = pkgs.e2fsprogs;
+        components = [
+          "e2fsck"
+          "mkfs.ext4"
+          "resize2fs"
+        ];
+      };
+
       commonConveniencePackages =
         with pkgs;
         [
           cpuid
           curl
+          dmidecode
+          e2fsprogs-reduced
+          ethtool
           htop
+          iperf3
+          kexec-tools
           linux-util-reduced
           msr
           msr-tools
+          numactl
           pciutils
           strace
           stress-ng
