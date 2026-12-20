@@ -17,6 +17,7 @@ let
 
   # vsock ports of host services. Must match `src/ports.rs`.
   ports = {
+    nixDaemon = 1025;
     sshAgent = 1026;
   };
 
@@ -87,6 +88,9 @@ in
     # Everything in the guest belongs to the agent anyway. The host keeps
     # its own mitigations.
     "mitigations=off"
+    # Transparent huge pages for memory that asks for them. Explicit, so that
+    # a different kernel default can't silently make the VM slower.
+    "transparent_hugepage=madvise"
   ];
 
   fileSystems."/" = {
@@ -233,6 +237,12 @@ in
       helper =
       helper = !gh auth git-credential
   '';
+  # Always use the host's daemon. Without it, Nix would quietly fall back to
+  # a private store in the VM's home and download everything again.
+  environment.variables.NIX_REMOTE = "daemon";
+  systemd.services.agent-vm-nix-daemon =
+    mkSocketForward "Forward the nix-daemon socket to the host" "/nix/var/nix/daemon-socket/socket"
+      ports.nixDaemon;
 
   # Like on the host: builds and file watchers need many open files.
   systemd.settings.Manager.DefaultLimitNOFILE = "524288";
