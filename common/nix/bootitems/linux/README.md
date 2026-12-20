@@ -114,6 +114,8 @@ initrd.
 - BPF (but no eBPF)
 - multiuser, namespaces, cgroups
 - debugging helpers: verbose printk logs, tracing, stacktraces
+- Magic SysRq (also via a serial BREAK), soft-lockup and hung-task detection,
+  and pvpanic
 
 #### Block Devices & File Systems
 
