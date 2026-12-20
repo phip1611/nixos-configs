@@ -51,11 +51,13 @@ to use not less than 700MB of RAM.
 
 Everything from minimal initrd plus:
 
-- curl, ethtool, and iperf3
+- curl, ethtool, iperf3, and socat (also for vsock)
 - cpuid, msr-tools, and numactl
 - dmidecode, pciutils, and usbutils
-- htop, memtouch, strace, and stress-ng
-- `lsblk` and `lscpu`
+- htop, memtouch, strace, stress-ng, and trace-cmd
+- `lsblk`, `lscpu`, `lsirq`, and `lsns`
+- `chcpu`, `chmem`, and `lsmem` for CPU and memory hotplug
+- jq
 - kexec-tools
 - `e2fsck`, `mkfs.ext4`, and `resize2fs`
 

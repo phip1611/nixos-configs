@@ -124,8 +124,15 @@ let
       linux-util-reduced = pickBinsFromPkgs {
         pkg = pkgs.util-linux;
         components = [
+          # CPU and memory hotplug
+          "chcpu"
+          "chmem"
+          "lsmem"
+
           "lsblk"
           "lscpu"
+          "lsirq"
+          "lsns"
         ];
       };
 
@@ -149,14 +156,17 @@ let
           ethtool
           htop
           iperf3
+          jq
           kexec-tools
           linux-util-reduced
           msr
           msr-tools
           numactl
           pciutils
+          socat
           strace
           stress-ng
+          trace-cmd
           usbutils
         ]
         # Only available when built from flake, not for local `nix-build`
