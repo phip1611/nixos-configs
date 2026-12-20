@@ -36,6 +36,13 @@
 let
   acpidSetup = callPackage ./busybox-acpid.nix { };
 
+  # The single busybox build used for init and all applets.
+  busybox' = busybox.override {
+    extraConfig = ''
+      CONFIG_FEATURE_DATE_NANO y
+    '';
+  };
+
   # The one and only shell (a bash shell) the user sees. Due to the nature of
   # how I use these initrds, the machine is gracefully shut down once the
   # shell is exited (`exit` or `CTRL+D`).
@@ -65,9 +72,7 @@ makeInitrd {
     # resulting in a "attempted to kill init" kernel panic.
     {
       symlink = "/init";
-      object = writers.writeBash "call-busybox-init" ''
-        exec ${busybox}/bin/init
-      '';
+      object = "${busybox'}/bin/init";
     }
     # Common shell configuration/source.
     {
@@ -78,11 +83,7 @@ makeInitrd {
             additionalPackages
             ++ [
               bashInteractive
-              (busybox.override {
-                extraConfig = ''
-                  CONFIG_FEATURE_DATE_NANO y
-                '';
-              })
+              busybox'
             ]
           )
         }
