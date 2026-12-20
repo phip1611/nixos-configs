@@ -14,9 +14,23 @@ Example:
 qemu-system-x86_64 \
   -kernel ./kernel \
   -append "console=ttyS0" \
-  -initrd ./initrd" \
+  -initrd ./initrd \
   -serial stdio \
   -m 1024M
+```
+
+For a faster boot, pass the uncompressed `vmlinux` from `bootitems-combined`
+instead of the `bzImage`. QEMU and Cloud Hypervisor then boot it via the PVH
+entry point, which skips the kernel decompression (about 40 ms):
+
+```console
+cloud-hypervisor \
+  --kernel ./stable.vmlinux \
+  --cmdline "console=ttyS0" \
+  --initramfs ./initrd_minimal \
+  --serial tty \
+  --console off \
+  --memory size=1G
 ```
 
 This is tested on x86_64 only. As the initrd can become quite big, I recommend
@@ -103,7 +117,9 @@ initrd.
 #### Convenience, User Experience, and APIs
 
 - TTY via Serial
-- printk
+- printk: the console only shows warnings and errors, as every console
+  byte slows down the boot. Add `loglevel=7` to the command line to see all
+  messages, or read them with `dmesg`.
 - initrd loading, ELF files, and shebang executables
   - decompress: gzip, bzip2, lzma, xz, lz0, lz4, zstd
 - kernel config file is available at runtime via `/proc/config.gz`
@@ -124,6 +140,7 @@ initrd.
 #### Block Devices & File Systems
 
 - basic block device support
+- no ATA, SATA, or IDE: attach disks via virtio-blk (QEMU: `-drive if=virtio`)
 - EXT2, EXT4, and squashfs
 - DAX and FUSE_DAX support
 - async I/O
