@@ -124,6 +124,7 @@ initrd.
 #### Block Devices & File Systems
 
 - basic block device support
+- no ATA, SATA, or IDE: attach disks via virtio-blk (QEMU: `-drive if=virtio`)
 - EXT2, EXT4, and squashfs
 - DAX and FUSE_DAX support
 - async I/O
