@@ -29,7 +29,7 @@ to use not less than 700MB of RAM.
 - bash
 - busybox (coreutils, `ip`, `vi`, and more)
 - mounted `/proc`, `/sys`, `/dev` (devtmpfs), `/dev/pts`, `/dev/shm`, `/tmp`,
-  `/run`, tracefs, and cgroup2
+  `/run`, tracefs, debugfs, and cgroup2
 - loopback network interface is up
 - power button and shell exit power off the machine
 

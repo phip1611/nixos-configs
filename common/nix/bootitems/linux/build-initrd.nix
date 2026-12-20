@@ -146,6 +146,7 @@ makeInitrd {
         mount -t tmpfs none /dev/shm
 
         mount -t tracefs none /sys/kernel/tracing
+        mount -t debugfs none /sys/kernel/debug
         mount -t cgroup2 none /sys/fs/cgroup
 
         hostname ${hostname}
