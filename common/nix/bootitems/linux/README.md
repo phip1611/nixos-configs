@@ -97,6 +97,7 @@ initrd.
 - PCI/PCIe and MSI
 - serial I/O ports plus serial device
 - virtio: balloon, blk, fs, iommu, mem, net, pmem, rng, sockets
+- for nested VMs: KVM, TUN (tap devices), and VFIO (PCI passthrough)
 
 #### Convenience, User Experience, and APIs
 
