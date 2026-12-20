@@ -103,7 +103,9 @@ initrd.
 #### Convenience, User Experience, and APIs
 
 - TTY via Serial
-- printk
+- printk: the console only shows warnings and errors, as every console
+  byte slows down the boot. Add `loglevel=7` to the command line to see all
+  messages, or read them with `dmesg`.
 - initrd loading, ELF files, and shebang executables
   - decompress: gzip, bzip2, lzma, xz, lz0, lz4, zstd
 - kernel config file is available at runtime via `/proc/config.gz`
