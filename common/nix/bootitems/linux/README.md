@@ -25,8 +25,13 @@ to use not less than 700MB of RAM.
 ## initrd functionality
 
 ### minimal
+
 - bash
-- coreutils from busybox
+- busybox (coreutils, `ip`, `vi`, and more)
+- mounted `/proc`, `/sys`, `/dev/pts`, `/dev/shm`, `/tmp`, `/run`, tracefs,
+  and cgroup2
+- loopback network interface is up
+- power button and shell exit power off the machine
 
 ### default
 

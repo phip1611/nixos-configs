@@ -44,6 +44,8 @@ let
     '';
   };
 
+  hostname = "tinylinux";
+
   # The one and only shell (a bash shell) the user sees. Due to the nature of
   # how I use these initrds, the machine is gracefully shut down once the
   # shell is exited (`exit` or `CTRL+D`).
@@ -128,11 +130,40 @@ makeInitrd {
         mount -t tmpfs none /tmp
         mount -t tmpfs none /run
 
-        # Create device nodes.
+        # Create device nodes. The kernel has no devtmpfs, so /dev is a plain
+        # directory in the initramfs and mdev populates it once.
         mdev -s
+        mkdir -p /dev/pts /dev/shm
+        mount -t devpts none /dev/pts
+        mount -t tmpfs none /dev/shm
+
+        mount -t tracefs none /sys/kernel/tracing
+        mount -t cgroup2 none /sys/fs/cgroup
+
+        hostname ${hostname}
+        ip link set lo up
 
         # Setup acpid (for power-button events)
         ${acpidSetup.setupScript}
+      '';
+    }
+    # Minimal user database, so tools can resolve uid/gid 0.
+    {
+      symlink = "/etc/passwd";
+      object = writeText "passwd" ''
+        root:x:0:0:root:/:/bin/sh
+      '';
+    }
+    {
+      symlink = "/etc/group";
+      object = writeText "group" ''
+        root:x:0:
+      '';
+    }
+    {
+      symlink = "/etc/hosts";
+      object = writeText "hosts" ''
+        127.0.0.1 localhost ${hostname}
       '';
     }
     # Standard location for scripts and programs that need a POSIX shell.
