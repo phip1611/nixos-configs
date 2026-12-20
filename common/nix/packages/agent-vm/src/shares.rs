@@ -164,6 +164,19 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
     if skills.is_dir() {
         shares.push(Share::same_path(skills, false));
     }
+    // Codex writes its own skills to `~/.codex/skills/.system` at each start,
+    // so the host's Codex skills appear at `~/.agents/skills`, which Codex
+    // also reads. Codex skips hidden directories there, e.g. the host's
+    // `.system`.
+    let codex_skills = home.join(".codex/skills");
+    if codex_skills.is_dir() {
+        shares.push(Share {
+            host: codex_skills,
+            guest: home.join(".agents/skills"),
+            writable: false,
+            rarely_changes: false,
+        });
+    }
     let sessions = home.join(".claude/projects").join(project_key(cwd));
     if sessions.is_dir() {
         shares.push(Share {
