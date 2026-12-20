@@ -1,6 +1,7 @@
 //! The per-VM "config" share: everything the guest needs to know about the
 //! session. Read at boot by `guest-setup.sh`.
 
+use crate::shares::Share;
 use anyhow::{Context, Result, bail};
 use std::fmt::Write as _;
 use std::fs;
@@ -20,21 +21,69 @@ pub struct User {
     pub home: PathBuf,
 }
 
-/// Writes the config share to `dir`.
-pub fn write(dir: &Path, user: &User, ssh_key: &Path) -> Result<()> {
+/// Writes the config share to `dir` and returns the virtiofs tag of each
+/// share.
+pub fn write(
+    dir: &Path,
+    user: &User,
+    hostname: &str,
+    shares: &[Share],
+    ssh_key: &Path,
+) -> Result<Vec<String>> {
     fs::DirBuilder::new().mode(0o700).create(dir)?;
+    let home = &user.home;
+
+    // The home-manager generation's dotfiles. Every activation, also via the
+    // NixOS module, links the current generation here.
+    let hm_files = home
+        .join(".local/state/home-manager/gcroots/current-home/home-files")
+        .canonicalize()
+        .ok()
+        .filter(|files| files.is_dir());
 
     let env = [
         ("AVM_USER", user.name.clone()),
         ("AVM_UID", user.uid.to_string()),
         ("AVM_GID", user.gid.to_string()),
-        ("AVM_HOME", path_str(&user.home)?),
+        ("AVM_HOME", path_str(home)?),
+        ("AVM_HOSTNAME", hostname.to_owned()),
+        (
+            "AVM_HOST_PROFILE",
+            canonical(&format!("/etc/profiles/per-user/{}", user.name)),
+        ),
+        ("AVM_HOST_SYSTEM", canonical("/run/current-system")),
+        (
+            "AVM_HM_FILES",
+            hm_files
+                .map(|p| path_str(&p))
+                .transpose()?
+                .unwrap_or_default(),
+        ),
     ];
     let mut session_env = String::new();
     for (key, value) in env {
         writeln!(session_env, "{key}={}", shell_quote(&value))?;
     }
     fs::write(dir.join("session.env"), session_env)?;
+
+    // One virtiofs tag per share, and the `mounts` file with which the guest
+    // setup mounts each tag: one tab-separated line of tag, mode, and path.
+    let tags = {
+        let mut mounts = String::new();
+        let mut tags = Vec::new();
+        for (i, share) in shares.iter().enumerate() {
+            let tag = format!("s{i}");
+            let guest = path_str(&share.guest)?;
+            if guest.contains(['\t', '\n']) {
+                bail!("cannot share {guest}: tabs and newlines are not supported");
+            }
+            let mode = if share.writable { "rw" } else { "ro" };
+            writeln!(mounts, "{tag}\t{mode}\t{guest}")?;
+            tags.push(tag);
+        }
+        fs::write(dir.join("mounts"), mounts)?;
+        tags
+    };
 
     // Keys for the connection from the host to the VM's sshd. The host
     // generates the guest's host key too, as the guest has no persistent
@@ -49,7 +98,16 @@ pub fn write(dir: &Path, user: &User, ssh_key: &Path) -> Result<()> {
         format!("{SSH_HOST_ALIAS} {host_pub}"),
     )?;
 
-    Ok(())
+    // Environment for the user's sessions, sourced by `/etc/profile`.
+    let profile = [("TZ", timezone())];
+    let mut profile_env = String::new();
+    for (key, value) in profile {
+        if let Some(value) = value {
+            writeln!(profile_env, "export {key}={}", shell_quote(value.trim()))?;
+        }
+    }
+    fs::write(dir.join("profile.env"), profile_env)?;
+    Ok(tags)
 }
 
 /// The host name of every VM in `known_hosts`.
@@ -75,7 +133,23 @@ fn path_str(path: &Path) -> Result<String> {
         .with_context(|| format!("path is not UTF-8: {}", path.display()))
 }
 
+/// Resolves `path`, e.g. to its store path. Empty if it doesn't exist.
+fn canonical(path: &str) -> String {
+    fs::canonicalize(path)
+        .ok()
+        .and_then(|p| p.to_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
 /// Quotes `value` for a POSIX shell.
 pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
+}
+
+/// The host's time zone name, e.g. `Europe/Berlin`.
+fn timezone() -> Option<String> {
+    let target = fs::read_link("/etc/localtime").ok()?;
+    let target = target.to_str()?;
+    let (_, name) = target.split_once("zoneinfo/")?;
+    Some(name.to_owned())
 }

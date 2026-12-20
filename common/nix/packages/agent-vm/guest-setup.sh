@@ -11,6 +11,11 @@ mount -t virtiofs -o ro config "$config"
 # shellcheck source=/dev/null
 . "$config/session.env"
 
+# The hostname tells VMs apart, e.g. in the shell prompt.
+echo "$AVM_HOSTNAME" >/proc/sys/kernel/hostname
+cp --remove-destination "$(readlink -f /etc/hosts)" /etc/hosts
+echo "127.0.0.2 $AVM_HOSTNAME" >>/etc/hosts
+
 # A user with the same name, UID, and home path as on the host. There is no
 # password: login only works with the per-VM SSH key.
 getent group "$AVM_GID" >/dev/null || echo "avm:x:$AVM_GID:" >>/etc/group
@@ -19,8 +24,37 @@ echo "$AVM_USER:*:1::::::" >>/etc/shadow
 
 install -d -m 0700 -o "$AVM_UID" -g "$AVM_GID" "/run/user/$AVM_UID"
 
-# The home directory, on the guest's tmpfs.
-install -d -m 0700 -o "$AVM_UID" -g "$AVM_GID" "$AVM_HOME"
+as_user() {
+  setpriv --reuid="$AVM_UID" --regid="$AVM_GID" --clear-groups "$@"
+}
+
+# Shared directories, parents first. Mount points inside a share must be
+# created as the user, as the host only allows the user's own UID there.
+while IFS=$'\t' read -r tag mode path; do
+  if [ ! -d "$path" ]; then
+    as_user mkdir -p "$path" 2>/dev/null || mkdir -p "$path"
+  fi
+  mount -t virtiofs -o "$mode" "$tag" "$path"
+done <"$config/mounts"
+
+# The host's tools, see `environment.extraInit` in guest.nix.
+mkdir -p /etc/profiles/per-user /run/agent-vm
+if [ -n "$AVM_HOST_PROFILE" ]; then
+  ln -sfn "$AVM_HOST_PROFILE" "/etc/profiles/per-user/$AVM_USER"
+fi
+if [ -n "$AVM_HOST_SYSTEM" ]; then
+  ln -sfn "$AVM_HOST_SYSTEM" /run/agent-vm/host-system
+fi
+
+# The host's home-manager files (dotfiles), as symlinks.
+# They always follow the host's current generation and replace changes made
+# in the VM.
+if [ -n "$AVM_HM_FILES" ]; then
+  # Without --no-preserve=mode, directories would get the read-only mode of
+  # the store, and the next start couldn't update the links inside them.
+  as_user cp -r --symbolic-link --no-dereference --remove-destination \
+    --no-preserve=mode "$AVM_HM_FILES/." "$AVM_HOME/"
+fi
 
 # sshd starts before systemd-tmpfiles, so create its privilege separation
 # directory here.
