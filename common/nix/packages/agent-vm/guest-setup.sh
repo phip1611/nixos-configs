@@ -73,10 +73,10 @@ if [ -f "$config/claude-settings.json" ]; then
 fi
 
 # Copies the host's session files from $1 into the VM's session directory
-# $2, if the VM lacks them or the host appended to them. Sessions are
-# append-only logs: if the VM's copy is a prefix of the host's, the host
-# only appended to it. Otherwise, the VM continued the session, and the
-# VM's version stays.
+# $2, if the VM lacks them or the host appended to them, and prints the
+# copied ones. Sessions are append-only logs: if the VM's copy is a prefix
+# of the host's, the host only appended to it. Otherwise, the VM continued
+# the session, and the VM's version stays.
 import_sessions() {
   local src=$1 dst=$2 f len
   # NUL-separated paths relative to $src: file names may contain newlines.
@@ -90,21 +90,39 @@ import_sessions() {
           continue
         fi
       fi
-      # As the user, so that the copies belong to the user.
+      # As the user, so that the copies belong to the user. Codex sorts
+      # sessions by their modification time.
       as_user mkdir -p "$(dirname "$dst/$f")"
-      as_user cp "$src/$f" "$dst/$f"
+      as_user cp --preserve=timestamps "$src/$f" "$dst/$f"
+      printf '%s\n' "$f"
     done
 }
 if [ -d /run/agent-vm/host-sessions ]; then
   import_sessions /run/agent-vm/host-sessions \
-    "$AVM_HOME/.claude/projects/$AVM_PROJECT_KEY"
+    "$AVM_HOME/.claude/projects/$AVM_PROJECT_KEY" >/dev/null
 fi
 
-# The host's Codex settings.
+# The host's Codex settings, and its sessions of the current directory, so
+# that `codex resume` can continue them. The host copies the sessions into
+# the config share, see `src/codex.rs`.
 if [ -f "$config/codex-config.toml" ]; then
   as_user mkdir -p "$AVM_HOME/.codex"
   as_user cp --remove-destination "$config/codex-config.toml" \
     "$AVM_HOME/.codex/config.toml"
+fi
+if [ -d "$config/codex-sessions" ]; then
+  copied=$(import_sessions "$config/codex-sessions" "$AVM_HOME/.codex/sessions")
+  # Codex lists sessions from an index that it builds from the session files
+  # only once. Make its next start index all of them again. Without this,
+  # only `codex resume <id>` finds the new ones.
+  if [ -n "$copied" ]; then
+    for db in "$AVM_HOME"/.codex/state_*.sqlite; do
+      [ -e "$db" ] || continue
+      as_user sqlite3 "$db" \
+        "UPDATE backfill_state SET status = 'pending', last_watermark = NULL WHERE id = 1" ||
+        echo "agent-vm: cannot make Codex index its sessions again ($db)" >&2
+    done
+  fi
 fi
 
 mkdir -p /etc/nix

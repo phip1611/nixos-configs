@@ -4,7 +4,7 @@ use crate::banner::Banner;
 use crate::session::{self, Access, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
-use crate::{ports, vsock};
+use crate::{codex, ports, vsock};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
 use std::ffi::{OsStr, OsString};
@@ -200,6 +200,11 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &Access {
             ssh: session.cli.ssh,
         },
+    )?;
+    codex::copy_sessions(
+        &session.user.home,
+        &session.cwd,
+        &config_dir.join("codex-sessions"),
     )?;
 
     let guest =
