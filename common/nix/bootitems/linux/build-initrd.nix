@@ -19,6 +19,7 @@
   lib,
   makeInitrd,
   writeScript,
+  writeText,
   writers,
 
   # Additional packages in PATH.
@@ -46,7 +47,10 @@ let
   # The one and only shell (a bash shell) the user sees. Due to the nature of
   # how I use these initrds, the machine is gracefully shut down once the
   # shell is exited (`exit` or `CTRL+D`).
-  initBashShell = writers.writeBash "call-busybox-sh" ''
+  #
+  # This is deliberately not `/bin/sh`: anything that runs `/bin/sh -c ...`
+  # must get a normal shell, not an interactive one that powers off.
+  initShell = writers.writeBash "init-shell" ''
     source /etc/profile
 
     # Set shell prompt
@@ -73,6 +77,22 @@ makeInitrd {
     {
       symlink = "/init";
       object = "${busybox'}/bin/init";
+    }
+    # Without this file, busybox's init uses a built-in default that also
+    # starts shells on tty2-4 and refers to commands that are not in its
+    # PATH. Nix store paths contain no shell metacharacters, so init runs
+    # these commands directly and not via `/bin/sh -c`.
+    #
+    # Format: <tty>::<action>:<command>, where an empty tty means
+    # /dev/console. See https://git.busybox.net/busybox/tree/examples/inittab
+    {
+      symlink = "/etc/inittab";
+      object = writeText "inittab" ''
+        ::sysinit:/etc/init.d/rcS
+        ::askfirst:${initShell}
+        ::ctrlaltdel:${busybox'}/bin/reboot
+        ::shutdown:${busybox'}/bin/umount -a -r
+      '';
     }
     # Common shell configuration/source.
     {
@@ -115,11 +135,10 @@ makeInitrd {
         ${acpidSetup.setupScript}
       '';
     }
-    # The shell that is invoked after the initial "ENTER" user prompt by
-    # busybox's "init".
+    # Standard location for scripts and programs that need a POSIX shell.
     {
       symlink = "/bin/sh";
-      object = initBashShell;
+      object = "${busybox'}/bin/sh";
     }
   ]
   ++ acpidSetup.initrdContents
