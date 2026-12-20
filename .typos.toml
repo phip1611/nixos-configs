@@ -12,5 +12,7 @@ extend-ignore-re = [
 ]
 
 [default.extend-words]
+# libc: `msghdr::msg_controllen`, see sendmsg(2).
+controllen = "controllen"
 
 [default.extend-identifiers]
