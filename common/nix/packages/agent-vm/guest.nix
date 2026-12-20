@@ -43,6 +43,7 @@ let
       diffutils
       getent
       findutils
+      sqlite # Codex's session index
       systemd
       util-linux
     ];

@@ -7,7 +7,7 @@
 //! On the host, `agent-vm`:
 //!
 //! 1. plans the shares (`shares`) and writes the guest's per-VM config
-//!    (`session`),
+//!    (`session`, `codex`),
 //! 2. lowers its own and its children's priority and starts one
 //!    virtiofsd per share, passt, and Cloud Hypervisor (`vm`),
 //! 3. serves the guest's ssh-agent connections (`agent`, `journal`), and
@@ -21,6 +21,7 @@
 
 mod agent;
 mod banner;
+mod codex;
 mod host;
 mod journal;
 mod ports;
