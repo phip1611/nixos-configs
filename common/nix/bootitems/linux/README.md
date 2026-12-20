@@ -96,7 +96,7 @@ initrd.
 - USB (UHCI, EHCI, XHCI (incl. debug capability))
 - PCI/PCIe and MSI
 - serial I/O ports plus serial device
-- virtio: blk, fs, net, rng, sockets
+- virtio: balloon, blk, fs, iommu, mem, net, pmem, rng, sockets
 
 #### Convenience, User Experience, and APIs
 
