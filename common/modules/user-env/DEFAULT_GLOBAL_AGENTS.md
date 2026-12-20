@@ -21,6 +21,19 @@
   (symbol search, call hierarchies, inspections) when available.
 - Inspect relevant Git history to understand why code is written that way.
 - If a tool is missing, get it via `nix shell` / `nix run`.
+- To test something in a Linux VM, you may utilize my bootitems: minimal
+  kernels and initrds with debugging tools (see
+  `common/nix/bootitems/linux/README.md` in `github:phip1611/nixos-configs`).
+  My dev machines have them in `/etc/bootitems`. Elsewhere, build them with
+  `nix build github:phip1611/nixos-configs#bootitems-combined`. Example:
+  ```sh
+  qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 2G \
+    -kernel /etc/bootitems/linux/kernel_minimal/stable.bzImage \
+    -initrd /etc/bootitems/linux/initrd_minimal/default \
+    -append "console=ttyS0" -nographic -no-reboot
+  ```
+  Press Enter for a root shell, and `exit` powers off. There is no DHCP
+  (configure interfaces with `ip`), and disks need virtio-blk.
 
 ## Scope and Process
 

@@ -124,8 +124,15 @@ let
       linux-util-reduced = pickBinsFromPkgs {
         pkg = pkgs.util-linux;
         components = [
+          # CPU and memory hotplug
+          "chcpu"
+          "chmem"
+          "lsmem"
+
           "lsblk"
           "lscpu"
+          "lsirq"
+          "lsns"
         ];
       };
 
@@ -139,24 +146,37 @@ let
         ];
       };
 
+      # Without the helper scripts, which would pull in Python (~140 MiB).
+      fio-reduced = pickBinsFromPkgs {
+        pkg = pkgs.fio;
+        components = [ "fio" ];
+      };
+
       commonConveniencePackages =
         with pkgs;
         [
+          bpftools
           cpuid
           curl
           dmidecode
           e2fsprogs-reduced
           ethtool
+          fio-reduced
           htop
           iperf3
+          iproute2
+          jq
           kexec-tools
           linux-util-reduced
           msr
           msr-tools
           numactl
           pciutils
+          socat
           strace
           stress-ng
+          tcpdump
+          trace-cmd
           usbutils
         ]
         # Only available when built from flake, not for local `nix-build`
