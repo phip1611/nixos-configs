@@ -138,14 +138,15 @@ makeInitrd {
         mount -t tmpfs none /tmp
         mount -t tmpfs none /run
 
-        # Create device nodes. The kernel has no devtmpfs, so /dev is a plain
-        # directory in the initramfs and mdev populates it once.
-        mdev -s
+        # The kernel creates all device nodes in devtmpfs, also for devices
+        # that are hot-plugged later. Requires CONFIG_DEVTMPFS=y.
+        mount -t devtmpfs none /dev
         mkdir -p /dev/pts /dev/shm
         mount -t devpts none /dev/pts
         mount -t tmpfs none /dev/shm
 
         mount -t tracefs none /sys/kernel/tracing
+        mount -t debugfs none /sys/kernel/debug
         mount -t cgroup2 none /sys/fs/cgroup
 
         hostname ${hostname}

@@ -28,8 +28,8 @@ to use not less than 700MB of RAM.
 
 - bash
 - busybox (coreutils, `ip`, `vi`, and more)
-- mounted `/proc`, `/sys`, `/dev/pts`, `/dev/shm`, `/tmp`, `/run`, tracefs,
-  and cgroup2
+- mounted `/proc`, `/sys`, `/dev` (devtmpfs), `/dev/pts`, `/dev/shm`, `/tmp`,
+  `/run`, tracefs, debugfs, and cgroup2
 - loopback network interface is up
 - power button and shell exit power off the machine
 
@@ -75,7 +75,7 @@ initrd.
 
 #### General Hardware Features & Drivers
 
-- x86, with 64-bit, SMP, NUMA
+- x86, with 64-bit, SMP (up to 512 CPUs), NUMA
 - hypervisor detection
 - timers: hpet, pm_timer
 - IOMMU
@@ -90,13 +90,15 @@ initrd.
 - BTF debug info
 - Relocatable Kernel
 - Xen PVH entry
+- EFI stub (boots as an EFI application, e.g. with OVMF)
 
 #### Device and Subsystem Drivers
 
 - USB (UHCI, EHCI, XHCI (incl. debug capability))
 - PCI/PCIe and MSI
 - serial I/O ports plus serial device
-- virtio: blk, fs, net, rng, sockets
+- virtio: balloon, blk, fs, iommu, mem, net, pmem, rng, sockets
+- for nested VMs: KVM, TUN (tap devices), and VFIO (PCI passthrough)
 
 #### Convenience, User Experience, and APIs
 
@@ -107,13 +109,17 @@ initrd.
 - kernel config file is available at runtime via `/proc/config.gz`
 - `/dev/[u]random` subsystem
 - `/dev/mem` subsystem
-- `/proc` and `/sys` file systems
+- `/proc` and `/sys` file systems, and devtmpfs for `/dev`
 - tmpfs
 - `/dev/cpuid` and `/dev/msr` subsystems
 - `/dev/event` subsystem (`CONFIG_INPUT` and event interface)
-- BPF (but no eBPF)
+- eBPF with JIT
 - multiuser, namespaces, cgroups
-- debugging helpers: verbose printk logs, tracing, stacktraces
+- debugging helpers: verbose printk logs, tracing (incl. kprobes and syscall
+  tracepoints), stacktraces, debugfs, and GDB scripts (`lx-*` commands)
+- Magic SysRq (also via a serial BREAK), soft-lockup and hung-task detection,
+  and pvpanic
+- every oops panics the kernel (with `panic=-1`, the VM exits)
 
 #### Block Devices & File Systems
 
