@@ -75,6 +75,9 @@ let
   '';
 in
 makeInitrd {
+  # Smaller than the default gzip and faster to decompress at boot.
+  # Requires CONFIG_RD_ZSTD=y.
+  compressor = "zstd";
   contents = [
     # Forwards the init-responsibility to "init" of busybox.
     #
