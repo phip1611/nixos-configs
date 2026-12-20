@@ -14,9 +14,23 @@ Example:
 qemu-system-x86_64 \
   -kernel ./kernel \
   -append "console=ttyS0" \
-  -initrd ./initrd" \
+  -initrd ./initrd \
   -serial stdio \
   -m 1024M
+```
+
+For a faster boot, pass the uncompressed `vmlinux` from `bootitems-combined`
+instead of the `bzImage`. QEMU and Cloud Hypervisor then boot it via the PVH
+entry point, which skips the kernel decompression (about 40 ms):
+
+```console
+cloud-hypervisor \
+  --kernel ./stable.vmlinux \
+  --cmdline "console=ttyS0" \
+  --initramfs ./initrd_minimal \
+  --serial tty \
+  --console off \
+  --memory size=1G
 ```
 
 This is tested on x86_64 only. As the initrd can become quite big, I recommend
