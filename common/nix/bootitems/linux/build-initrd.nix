@@ -58,6 +58,11 @@ let
     # Set shell prompt
     export PS1="bash/root# "
 
+    # A serial console has no window size, so tools like htop assume 80x24.
+    # `resize` asks the terminal for its size. Run it again after resizing
+    # the terminal window.
+    resize >/dev/null
+
     # Enter bash.
     # cttyhack required because we use the serial console
     # https://github.com/brgl/busybox/blob/master/shell/cttyhack.c
