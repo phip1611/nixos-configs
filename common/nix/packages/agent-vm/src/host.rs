@@ -68,6 +68,8 @@ struct Cli {
 enum Agent {
     /// Anthropic's Claude Code.
     Claude,
+    /// OpenAI's Codex.
+    Codex,
 }
 
 impl Agent {
@@ -75,6 +77,7 @@ impl Agent {
     fn command(self) -> &'static str {
         match self {
             Self::Claude => "claude",
+            Self::Codex => "codex",
         }
     }
 }

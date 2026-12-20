@@ -278,4 +278,11 @@ in
   # the project's CLAUDE.md files. It joins them without precedence, so the
   # file itself says that its rules win.
   environment.etc."claude-code/CLAUDE.md".source = ./guest-AGENTS.md;
+  # Codex gets them as developer instructions, besides ~/.codex/AGENTS.md and
+  # the project's AGENTS.md files. This system config has lower precedence
+  # than the user's ~/.codex/config.toml: `developer_instructions` there
+  # would replace them.
+  environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" {
+    developer_instructions = builtins.readFile ./guest-AGENTS.md;
+  };
 }
