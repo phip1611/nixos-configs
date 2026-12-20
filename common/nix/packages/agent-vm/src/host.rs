@@ -1,7 +1,7 @@
 //! The `agent-vm` command.
 
 use crate::banner::Banner;
-use crate::session::{self, User};
+use crate::session::{self, Access, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{ports, vsock};
@@ -41,6 +41,10 @@ struct Cli {
     /// Also share PATH read-write. Can be repeated.
     #[arg(long = "dir-rw", value_name = "PATH")]
     rw_dirs: Vec<PathBuf>,
+    /// Allow SSH logins with the host's ssh-agent, e.g. `git push` via SSH.
+    /// Without it, the agent only signs Git commits and tags.
+    #[arg(long)]
+    ssh: bool,
     /// Show SSH details and keep the VM's logs.
     #[arg(long)]
     debug: bool,
@@ -55,6 +59,8 @@ struct Session {
     cli: Cli,
     /// The host user. The guest gets the same user.
     user: User,
+    /// For logs and the run dir.
+    name: String,
     /// Sockets, logs, and SSH keys of this VM. Removed when the VM stops,
     /// unless --debug.
     run_dir: PathBuf,
@@ -117,6 +123,7 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let session = Session {
         cli,
         user,
+        name,
         run_dir,
         cwd,
         shares,
@@ -150,6 +157,9 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &hostname,
         &session.shares,
         &ssh_key,
+        &Access {
+            ssh: session.cli.ssh,
+        },
     )?;
 
     let guest =
@@ -183,9 +193,11 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
     }
     let vsock_path = run_dir.join("vsock.sock");
     let plan = Plan {
+        name: session.name.clone(),
         vsock: vsock_path.clone(),
         log_dir: run_dir.clone(),
         filesystems,
+        net_socket: run_dir.join("net.sock"),
         kernel: guest.join("kernel"),
         initrd: guest.join("initrd"),
         cmdline: format!("{} init={}/init", kernel_params.trim(), guest.display()),
@@ -193,6 +205,9 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         memory_mib: host_memory_mib(),
         uid: session.user.uid,
         gid: session.user.gid,
+        ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+        allow_ssh: session.cli.ssh,
+        known_hosts: session.user.home.join(".ssh/known_hosts"),
         console_log: session.cli.debug,
     };
 
@@ -222,13 +237,23 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         }
     };
     let vm = vm.inspect_err(|_| banner.clear())?;
-    banner.ready(&writable.join(", "));
+    banner.ready(&summary(session, &writable));
     if session.cli.debug {
         eprintln!("agent-vm: ready after {:?}", session.start.elapsed());
     }
     let result = run_ssh(session, &ssh_key, &vsock_path, signals).await;
     vm.stop().await;
     result
+}
+
+/// The ready line's summary: writable directories, and whether SSH logins
+/// are allowed.
+fn summary(session: &Session, writable: &[String]) -> String {
+    let mut out = format!("writable: {}", writable.join(", "));
+    if session.cli.ssh {
+        out.push_str(" · SSH logins");
+    }
+    out
 }
 
 /// Waits until the guest's sshd accepts vsock connections. Fails if the VM

@@ -15,6 +15,25 @@
 let
   configDir = "/run/agent-vm/config";
 
+  # vsock ports of host services. Must match `src/ports.rs`.
+  ports = {
+    sshAgent = 1026;
+  };
+
+  # Forwards a guest Unix socket to a host vsock port.
+  mkSocketForward = description: path: port: {
+    inherit description;
+    unitConfig.DefaultDependencies = false;
+    after = [ "agent-vm-setup.service" ];
+    requires = [ "agent-vm-setup.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${dirOf path}";
+      ExecStart = "${lib.getExe pkgs.socat} UNIX-LISTEN:${path},fork,mode=0666 VSOCK-CONNECT:2:${toString port}";
+      Restart = "always";
+    };
+  };
+
   setupScript = pkgs.writeShellApplication {
     name = "agent-vm-setup";
     runtimeInputs = with pkgs; [
@@ -183,6 +202,37 @@ in
   };
 
   networking.hostName = "agent-vm";
+  # passt on the host provides the network, including DHCP and DNS with
+  # the host's search domains.
+  networking.useNetworkd = true;
+  networking.useDHCP = false;
+  systemd.network.networks."10-passt" = {
+    matchConfig.Type = "ether";
+    networkConfig.DHCP = "yes";
+    # passt offers MTU 65520, which makes traffic between the VM and the host
+    # several times faster. networkd ignores it by default.
+    dhcpV4Config.UseMTU = true;
+    # The host's search domains, e.g. for short tailnet names.
+    dhcpV4Config.UseDomains = true;
+    ipv6AcceptRAConfig.UseDomains = true;
+  };
+  # Nothing waits for the network. The agent only needs it once it runs.
+  systemd.network.wait-online.enable = false;
+
+  environment.variables.SSH_AUTH_SOCK = "/run/agent-vm/ssh-agent.sock";
+  systemd.services.agent-vm-ssh-agent =
+    mkSocketForward "Forward the ssh-agent socket to the host" "/run/agent-vm/ssh-agent.sock"
+      ports.sshAgent;
+  # Without --ssh, the host's ssh-agent refuses logins. GitHub then works
+  # via HTTPS and the GitHub token, see guest-setup.sh.
+  environment.etc."agent-vm/github-https.gitconfig".text = ''
+    [url "https://github.com/"]
+      insteadOf = git@github.com:
+      insteadOf = ssh://git@github.com/
+    [credential "https://github.com"]
+      helper =
+      helper = !gh auth git-credential
+  '';
 
   # Like on the host: builds and file watchers need many open files.
   systemd.settings.Manager.DefaultLimitNOFILE = "524288";

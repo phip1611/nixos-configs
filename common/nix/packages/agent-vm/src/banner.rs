@@ -52,9 +52,9 @@ impl Banner {
     }
 
     /// Replaces the spinner with a summary line that stays.
-    pub fn ready(&self, writable: &str) {
+    pub fn ready(&self, summary: &str) {
         let status = format!(
-            "ready in {:.1}s · {} · writable: {writable}",
+            "ready in {:.1}s · {} · {summary}",
             self.start.elapsed().as_secs_f32(),
             self.details
         );
