@@ -37,26 +37,20 @@ let
   # - https://github.com/brgl/busybox/blob/master/util-linux/acpid.c
   # - https://wiki.alpinelinux.org/wiki/Busybox_acpid
   setupScript = writeShellScript "acpid-setup" ''
-    which acpid >/dev/null 2>/dev/null || (echo "error: acpid not found!" && exit 1)
+    if ! command -v acpid >/dev/null; then
+      echo "error: acpid not found!"
+      exit 1
+    fi
 
-    test -d "/etc/acpi"
-    test -d "/var/log"
-    test -f "/etc/acpid.conf"
+    # acpid daemonizes before it opens the input devices, so its exit code and
+    # log don't tell whether it is listening. Check the precondition instead.
+    if ! ls /dev/input/event* >/dev/null 2>&1; then
+      echo "warning: no /dev/input/event* devices; acpid won't see the power button."
+      echo "Is CONFIG_ACPI_BUTTON enabled? See /var/log/acpid.log for details."
+    fi
 
     # Start acpid (acpi daemon) in background.
-    # Needs device /dev/input/event0 that comes from the ACPI_BUTTON kmod.
     acpid
-
-    # Verify that acpid has started successfully in background. If not, there
-    # will be a log message.
-    if [ -s /var/log/acpid.log ]
-    then
-       echo "Starting acpid failed with:"
-       cat /var/log/acpid.log
-       echo
-       echo "- Are the dev/input/*-devices available?"
-       echo "- Is the ACPI_BUTTON module active?"
-    fi
   '';
 in
 {
