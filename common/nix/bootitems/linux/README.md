@@ -90,6 +90,7 @@ initrd.
 - BTF debug info
 - Relocatable Kernel
 - Xen PVH entry
+- EFI stub (boots as an EFI application, e.g. with OVMF)
 
 #### Device and Subsystem Drivers
 
