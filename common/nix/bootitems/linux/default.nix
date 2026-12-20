@@ -119,13 +119,6 @@ let
           mkdir -p $out/bin
           ${cpLines}
         '';
-      coreutils-reduced = pickBinsFromPkgs {
-        pkg = pkgs.coreutils;
-        components = [
-          # Provides ns support, which busybox's date doesn't has
-          "date"
-        ];
-      };
       # Something overloads packages from busybox and break the init shell.
       # Therefore, we use a reduced set. This also keeps the initrd small.
       linux-util-reduced = pickBinsFromPkgs {
@@ -136,16 +129,31 @@ let
         ];
       };
 
+      # To create and check ext4 file systems on test disks.
+      e2fsprogs-reduced = pickBinsFromPkgs {
+        pkg = pkgs.e2fsprogs;
+        components = [
+          "e2fsck"
+          "mkfs.ext4"
+          "resize2fs"
+        ];
+      };
+
       commonConveniencePackages =
         with pkgs;
         [
-          coreutils-reduced
           cpuid
           curl
+          dmidecode
+          e2fsprogs-reduced
+          ethtool
           htop
+          iperf3
+          kexec-tools
           linux-util-reduced
           msr
           msr-tools
+          numactl
           pciutils
           strace
           stress-ng

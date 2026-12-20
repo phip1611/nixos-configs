@@ -25,16 +25,25 @@ to use not less than 700MB of RAM.
 ## initrd functionality
 
 ### minimal
+
 - bash
-- coreutils from busybox
+- busybox (coreutils, `ip`, `vi`, and more)
+- mounted `/proc`, `/sys`, `/dev/pts`, `/dev/shm`, `/tmp`, `/run`, tracefs,
+  and cgroup2
+- loopback network interface is up
+- power button and shell exit power off the machine
 
 ### default
 
 Everything from minimal initrd plus:
 
-- curl
-- usbutils
-- pciutils
+- curl, ethtool, and iperf3
+- cpuid, msr-tools, and numactl
+- dmidecode, pciutils, and usbutils
+- htop, memtouch, strace, and stress-ng
+- `lsblk` and `lscpu`
+- kexec-tools
+- `e2fsck`, `mkfs.ext4`, and `resize2fs`
 
 ## Kernel
 
