@@ -5,7 +5,7 @@ use crate::shares::Share;
 use anyhow::{Context, Result, bail};
 use std::fmt::Write as _;
 use std::fs;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,6 +33,7 @@ pub fn write(
     dir: &Path,
     user: &User,
     hostname: &str,
+    project_key: &str,
     shares: &[Share],
     ssh_key: &Path,
     access: &Access,
@@ -54,6 +55,7 @@ pub fn write(
         ("AVM_GID", user.gid.to_string()),
         ("AVM_HOME", path_str(home)?),
         ("AVM_HOSTNAME", hostname.to_owned()),
+        ("AVM_PROJECT_KEY", project_key.to_owned()),
         ("AVM_SSH", u8::from(access.ssh).to_string()),
         (
             "AVM_HOST_PROFILE",
@@ -119,6 +121,17 @@ pub fn write(
         }
     }
 
+    // The agents' settings on the host, imported by `guest-setup.sh`.
+    for (src, name) in [
+        (".claude/settings.json", "claude-settings.json"),
+        (".codex/config.toml", "codex-config.toml"),
+    ] {
+        let src = home.join(src);
+        if src.is_file() {
+            fs::copy(&src, dir.join(name))?;
+        }
+    }
+
     // Nix behaves as on the host: client settings (e.g. experimental
     // features), and the same nixpkgs for `nixpkgs#...` and `<nixpkgs>`.
     // Settings that only the daemon uses have no effect for an untrusted
@@ -131,6 +144,7 @@ pub fn write(
     }
     // Environment for the user's sessions, sourced by `/etc/profile`.
     let profile = [
+        ("GH_TOKEN", github_token(home)),
         ("NIX_PATH", std::env::var("NIX_PATH").ok()),
         ("TZ", timezone()),
     ];
@@ -140,7 +154,10 @@ pub fn write(
             writeln!(profile_env, "export {key}={}", shell_quote(value.trim()))?;
         }
     }
-    fs::write(dir.join("profile.env"), profile_env)?;
+    let profile_path = dir.join("profile.env");
+    fs::write(&profile_path, profile_env)?;
+    // It may contain the GitHub token.
+    fs::set_permissions(&profile_path, fs::Permissions::from_mode(0o600))?;
     Ok(tags)
 }
 
@@ -189,4 +206,15 @@ fn timezone() -> Option<String> {
     let target = target.to_str()?;
     let (_, name) = target.split_once("zoneinfo/")?;
     Some(name.to_owned())
+}
+
+/// The token for `gh` and Git over HTTPS in the guest: a dedicated one from
+/// `~/.config/agent-vm/gh-token`, or else the one of the host's `gh` login.
+fn github_token(home: &Path) -> Option<String> {
+    if let Ok(token) = fs::read_to_string(home.join(".config/agent-vm/gh-token")) {
+        return Some(token);
+    }
+    let output = Command::new("gh").args(["auth", "token"]).output().ok()?;
+    let token = String::from_utf8(output.stdout).ok()?;
+    (output.status.success() && !token.trim().is_empty()).then_some(token)
 }

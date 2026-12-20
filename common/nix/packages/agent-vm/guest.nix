@@ -40,7 +40,11 @@ let
     runtimeInputs = with pkgs; [
       bash
       coreutils
+      diffutils
       getent
+      findutils
+      sqlite # Codex's session index
+      systemd
       util-linux
     ];
     text = builtins.readFile ./guest-setup.sh;
@@ -268,5 +272,18 @@ in
       OnUnitActiveSec = "1min";
       AccuracySec = "5s";
     };
+  };
+
+  # VM-specific instructions for the agents, in addition to the user's.
+  # Claude Code reads this managed file first, then ~/.claude/CLAUDE.md, then
+  # the project's CLAUDE.md files. It joins them without precedence, so the
+  # file itself says that its rules win.
+  environment.etc."claude-code/CLAUDE.md".source = ./guest-AGENTS.md;
+  # Codex gets them as developer instructions, besides ~/.codex/AGENTS.md and
+  # the project's AGENTS.md files. This system config has lower precedence
+  # than the user's ~/.codex/config.toml: `developer_instructions` there
+  # would replace them.
+  environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" {
+    developer_instructions = builtins.readFile ./guest-AGENTS.md;
   };
 }

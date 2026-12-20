@@ -1,20 +1,37 @@
 # agent-vm
 
-Runs a coding agent in an isolated Cloud Hypervisor microVM. It feels like a
-normal local session, but the agent only sees what you share.
+Runs a coding agent (Claude Code or Codex) in an isolated Cloud Hypervisor
+microVM. It feels like a normal local session, but the agent only sees what
+you share.
 
 ```text
-agent-vm [--dir-ro PATH]... [--dir-rw PATH]... [--ssh] [COMMAND...]
+agent-vm --agent claude|codex [--dir-ro PATH]... [--dir-rw PATH]... [--ssh]
+         [--shell] [AGENT_ARGS...]
 ```
 
-The current directory (or its Git repository) is shared read-write. Without
-COMMAND, `agent-vm` starts a shell. On NixOS, enable the module
+The current directory (or its Git repository) is shared read-write. All other
+arguments go to the agent, e.g. `claude-vm --resume`. Options whose names clash
+with agent-vm's, such as `--debug`, go to agent-vm. Put them after `--` to pass
+them to the agent: `claude-vm -- --debug`. On NixOS, enable the module
 `phip1611.common.agent-vm` instead of using the package directly: it adds
-default directories (`~/dev` and `~/Downloads` read-only) and the nix-daemon
-proxy that VMs need for Nix.
+`claude-vm` and `codex-vm` (`agent-vm --agent ...`, with the same options)
+for the agents you enable, default directories (`~/dev` and `~/Downloads`
+read-only), and the nix-daemon proxy that VMs need for Nix.
 
 See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 [SECURITY.md](SECURITY.md) for the threat model.
+
+## Setup
+
+- The VM uses the host's tools. The NixOS module installs the enabled
+  agents. Without it, install them on the host.
+- Log in to each agent once inside a VM. The logins are stored in
+  `~/.local/share/agent-vm/home/` and shared by all VMs. Your settings,
+  skills, and the sessions of the current directory come from the host. This
+  is one-way: sessions from a VM are not copied back to the host. Codex only
+  lists the sessions of the account you are logged in with.
+- `gh` and Git over HTTPS use the token of your host's `gh` login. For fewer
+  rights, put a dedicated token into `~/.config/agent-vm/gh-token`.
 
 ## How It Works
 
@@ -41,7 +58,8 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 
 ## Debugging
 
-- `--debug` shows SSH details and keeps the VM's logs (console, Cloud
-  Hypervisor, virtiofsd, passt) in `$XDG_RUNTIME_DIR/agent-vm/<name>/`.
+- `--debug`, e.g. `claude-vm --debug`, shows SSH details and keeps the VM's
+  logs (console, Cloud Hypervisor, virtiofsd, passt) in
+  `$XDG_RUNTIME_DIR/agent-vm/<name>/`.
 - `journalctl --user -t agent-vm` shows every use of the SSH key,
   refused ones included.
