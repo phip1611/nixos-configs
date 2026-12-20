@@ -75,7 +75,7 @@ initrd.
 
 #### General Hardware Features & Drivers
 
-- x86, with 64-bit, SMP, NUMA
+- x86, with 64-bit, SMP (up to 512 CPUs), NUMA
 - hypervisor detection
 - timers: hpet, pm_timer
 - IOMMU
