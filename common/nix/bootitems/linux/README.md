@@ -117,6 +117,7 @@ initrd.
   tracepoints), stacktraces, debugfs, and GDB scripts (`lx-*` commands)
 - Magic SysRq (also via a serial BREAK), soft-lockup and hung-task detection,
   and pvpanic
+- every oops panics the kernel (with `panic=-1`, the VM exits)
 
 #### Block Devices & File Systems
 
