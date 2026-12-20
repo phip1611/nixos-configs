@@ -121,10 +121,15 @@ pub fn write(
         }
     }
 
-    // The host's Claude settings, imported by `guest-setup.sh`.
-    let settings = home.join(".claude/settings.json");
-    if settings.is_file() {
-        fs::copy(&settings, dir.join("claude-settings.json"))?;
+    // The agents' settings on the host, imported by `guest-setup.sh`.
+    for (src, name) in [
+        (".claude/settings.json", "claude-settings.json"),
+        (".codex/config.toml", "codex-config.toml"),
+    ] {
+        let src = home.join(src);
+        if src.is_file() {
+            fs::copy(&src, dir.join(name))?;
+        }
     }
 
     // Nix behaves as on the host: client settings (e.g. experimental

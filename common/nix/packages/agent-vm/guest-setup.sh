@@ -100,6 +100,13 @@ if [ -d /run/agent-vm/host-sessions ]; then
     "$AVM_HOME/.claude/projects/$AVM_PROJECT_KEY"
 fi
 
+# The host's Codex settings.
+if [ -f "$config/codex-config.toml" ]; then
+  as_user mkdir -p "$AVM_HOME/.codex"
+  as_user cp --remove-destination "$config/codex-config.toml" \
+    "$AVM_HOME/.codex/config.toml"
+fi
+
 mkdir -p /etc/nix
 for file in nix.conf registry.json; do
   if [ -f "$config/$file" ]; then
