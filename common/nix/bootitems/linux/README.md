@@ -109,7 +109,7 @@ initrd.
 - kernel config file is available at runtime via `/proc/config.gz`
 - `/dev/[u]random` subsystem
 - `/dev/mem` subsystem
-- `/proc` and `/sys` file systems
+- `/proc` and `/sys` file systems, and devtmpfs for `/dev`
 - tmpfs
 - `/dev/cpuid` and `/dev/msr` subsystems
 - `/dev/event` subsystem (`CONFIG_INPUT` and event interface)
