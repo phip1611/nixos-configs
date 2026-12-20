@@ -88,6 +88,9 @@ in
     # Everything in the guest belongs to the agent anyway. The host keeps
     # its own mitigations.
     "mitigations=off"
+    # Transparent huge pages for memory that asks for them. Explicit, so that
+    # a different kernel default can't silently make the VM slower.
+    "transparent_hugepage=madvise"
   ];
 
   fileSystems."/" = {
