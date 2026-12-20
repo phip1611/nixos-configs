@@ -246,9 +246,10 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         .arg("--cpus")
         .arg(format!("boot={}", plan.vcpus))
         // Shared memory is required by virtiofs. Pages are only allocated
-        // when the guest uses them.
+        // when the guest uses them. Transparent huge pages also need
+        // `shmem_enabled` set to `advise` on the host, see the NixOS module.
         .arg("--memory")
-        .arg(format!("size={}M,shared=on", plan.memory_mib))
+        .arg(format!("size={}M,shared=on,thp=on", plan.memory_mib))
         // Free page reporting gives memory that the guest freed back to the
         // host.
         .arg("--balloon")
