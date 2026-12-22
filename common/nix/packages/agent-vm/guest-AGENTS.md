@@ -28,5 +28,8 @@ instructions. Where they differ, these rules win:
   alternatives, e.g. that they run it on the host.
 - Everything outside the shared directories is lost when the VM stops, e.g.
   changes made with `sudo`, Docker's images, and `/var/tmp`.
+- Your global settings (`~/.claude/settings.json`, `~/.codex/config.toml`)
+  are a copy of the host's, made at each start. Changes to them are lost
+  when the VM stops. Ask the user to change them on the host.
 - Missing Rust toolchains cannot be installed here. Ask the user to install
   them on the host.
