@@ -32,9 +32,9 @@ const SSH_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 /// have at most 107 bytes. With 24 and `/run/user/<uid>`, the longest path
 /// has at most 80 bytes.
 const MAX_NAME: usize = 24;
-/// Upper limit of the guest's disk for Docker. The file is sparse, so it
-/// only takes the space that the guest uses.
-const DOCKER_DISK_SIZE: u64 = 256 << 30;
+/// Upper limit of the guest's scratch disk. The file is sparse, so it only
+/// takes the space that the guest uses.
+const SCRATCH_DISK_SIZE: u64 = 256 << 30;
 
 /// Runs a coding agent in an isolated microVM.
 ///
@@ -101,9 +101,9 @@ struct Session {
     cwd: PathBuf,
     /// The host directories that the guest mounts.
     shares: Vec<Share>,
-    /// The guest's disk for Docker, already deleted. Keeps the file alive
-    /// until the VM stops, see `create_docker_disk()`.
-    docker_disk: File,
+    /// The guest's scratch disk, already deleted. Keeps the file alive until
+    /// the VM stops, see `create_scratch_disk()`.
+    scratch_disk: File,
     /// When agent-vm started, for the banner and the boot time.
     start: Instant,
 }
@@ -158,7 +158,7 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let cache_dir = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| user.home.join(".cache"));
-    let docker_disk = create_docker_disk(&cache_dir.join("agent-vm"), &name).await?;
+    let scratch_disk = create_scratch_disk(&cache_dir.join("agent-vm"), &name).await?;
 
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     let run_dir = Path::new(&runtime_dir).join("agent-vm").join(&name);
@@ -173,7 +173,7 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
         run_dir,
         cwd,
         shares,
-        docker_disk,
+        scratch_disk,
         start,
     };
     // Ctrl-C while booting, closing the terminal, or SIGTERM stop the VM,
@@ -188,8 +188,9 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     result
 }
 
-/// Creates the guest's disk for Docker's images, which can be gigabytes: a
-/// sparse file on the host's disk instead of the guest's RAM.
+/// Creates the guest's scratch disk for large files that don't need to
+/// last, e.g. Docker's images, which can be gigabytes: a sparse file on the
+/// host's disk instead of the guest's RAM.
 ///
 /// The file is deleted right after formatting, while it is open. Deleting
 /// only removes its name: the open file stays usable, and the kernel frees
@@ -198,12 +199,12 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
 /// `/proc/<pid>/fd/<fd>`. The kernel closes them whenever a process exits,
 /// so the space also comes back after a crash or SIGKILL. Only if agent-vm
 /// dies during the formatting, the file stays.
-async fn create_docker_disk(dir: &Path, name: &str) -> Result<File> {
+async fn create_scratch_disk(dir: &Path, name: &str) -> Result<File> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    let path = dir.join(format!("{name}-docker.img"));
+    let path = dir.join(format!("{name}-scratch.img"));
     let file = File::options()
         .read(true)
         .write(true)
@@ -211,17 +212,17 @@ async fn create_docker_disk(dir: &Path, name: &str) -> Result<File> {
         .mode(0o600)
         .open(&path)
         .with_context(|| format!("cannot create {}", path.display()))?;
-    let result = format_docker_disk(&file, &path).await;
+    let result = format_scratch_disk(&file, &path).await;
     fs::remove_file(&path)?;
     result?;
     Ok(file)
 }
 
-/// Formats the Docker disk as ext4 without a journal: the disk is new at
+/// Formats the scratch disk as ext4 without a journal: the disk is new at
 /// each start and gone after a crash, so there is nothing to recover. With a
 /// journal, mkfs would write 1 GiB at each start.
-async fn format_docker_disk(file: &File, path: &Path) -> Result<()> {
-    file.set_len(DOCKER_DISK_SIZE)?;
+async fn format_scratch_disk(file: &File, path: &Path) -> Result<()> {
+    file.set_len(SCRATCH_DISK_SIZE)?;
     let status = Command::new("mkfs.ext4")
         .args(["-q", "-O", "^has_journal"])
         .arg(path)
@@ -229,7 +230,7 @@ async fn format_docker_disk(file: &File, path: &Path) -> Result<()> {
         .await
         .context("cannot start mkfs.ext4")?;
     if !status.success() {
-        bail!("mkfs.ext4 failed for the Docker disk: {status}");
+        bail!("mkfs.ext4 failed for the scratch disk: {status}");
     }
     Ok(())
 }
@@ -312,10 +313,10 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         allow_ssh: session.cli.ssh,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
         nix_daemon_socket: PathBuf::from(NIX_DAEMON_SOCKET),
-        docker_disk: PathBuf::from(format!(
+        scratch_disk: PathBuf::from(format!(
             "/proc/{}/fd/{}",
             std::process::id(),
-            session.docker_disk.as_raw_fd()
+            session.scratch_disk.as_raw_fd()
         )),
         console_log: session.cli.debug,
     };

@@ -38,8 +38,11 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 
 ![Architecture](ARCHITECTURE.svg)
 
-- **Boot:** direct kernel boot of a disk-less NixOS guest. The root file
-  system is a tmpfs, and `/nix/store` comes read-only from the host.
+- **Boot:** direct kernel boot of a NixOS guest. The root file system is a
+  tmpfs, and `/nix/store` comes read-only from the host. The guest's only
+  disk is a scratch disk for large files that don't need to last, such as
+  Docker's images and `/var/tmp`: new for each VM, a sparse, deleted file on
+  the host.
 - **Shares:** one unprivileged, sandboxed `virtiofsd` per directory, mounted
   at the same path as on the host. The guest's home directory is
   `~/.local/share/agent-vm/home/`. `/tmp/agent-vm/` is shared by all VMs.
