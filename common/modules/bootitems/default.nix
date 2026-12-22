@@ -74,12 +74,19 @@ in
     phip1611.bootitems-overlay.enable = true;
     phip1611.libutil-overlay.enable = true;
 
+    # Links directly into /nix/store instead of via /etc/static: they also
+    # work where only /nix/store is shared, e.g. in agent-vm's VMs.
     environment.etc =
       lib.pipe
         [ firmware kernels initrds ]
         [
           lib.mergeAttrsList
-          (lib.mapAttrs (_: source: { inherit source; }))
+          (lib.mapAttrs (
+            _: source: {
+              inherit source;
+              mode = "direct-symlink";
+            }
+          ))
         ];
   };
 }
