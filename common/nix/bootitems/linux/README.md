@@ -68,6 +68,15 @@ Everything from minimal initrd plus:
 - kexec-tools
 - `e2fsck`, `mkfs.ext4`, and `resize2fs`
 
+### vmms
+
+Everything from default initrd plus:
+
+- Cloud Hypervisor, with passt and virtiofsd as vhost-user backends for
+  virtio-net and virtio-fs
+- the stable kernel and the minimal initrd in `/etc/bootitems` for nested
+  guests
+
 ## Kernel
 
 ### Supported Versions
