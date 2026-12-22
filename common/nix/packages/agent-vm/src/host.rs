@@ -155,6 +155,7 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
         rw_dirs: &cli.rw_dirs,
     };
     let shares = shares::plan(&inputs)?;
+    journal::log(&name, &shares::describe_project(&cwd));
     let cache_dir =
         env::var_os("XDG_CACHE_HOME").map_or_else(|| user.home.join(".cache"), PathBuf::from);
     let scratch_disk = scratch::create(&cache_dir.join("agent-vm"), &name).await?;

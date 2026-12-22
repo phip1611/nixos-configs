@@ -238,6 +238,29 @@ pub(crate) fn project_dir(cwd: &Path) -> PathBuf {
     find_repo(cwd).map_or_else(|| cwd.to_owned(), |repo| repo.root)
 }
 
+/// Which directory `find_repo()` picked as the current project, for the
+/// log. A VM can create a `.git` in a writable share, and later starts in a
+/// subdirectory then share the whole directory read-write, see SECURITY.md.
+pub(crate) fn describe_project(cwd: &Path) -> String {
+    match find_repo(cwd) {
+        None => format!("project {}: not in a Git repository", cwd.display()),
+        Some(Repo {
+            root,
+            common_dir: None,
+            ..
+        }) => format!("project {}: Git repository", root.display()),
+        Some(Repo {
+            root,
+            common_dir: Some(common_dir),
+            ..
+        }) => format!(
+            "project {}: Git worktree of {}",
+            root.display(),
+            common_dir.display()
+        ),
+    }
+}
+
 /// A Git repository or worktree, as `find_repo()` finds it.
 #[derive(Debug, PartialEq, Eq)]
 struct Repo {
