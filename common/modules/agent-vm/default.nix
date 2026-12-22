@@ -30,20 +30,20 @@ let
     name = "agent-vm";
     text = ''
       args=()
-      # Adds `$2` with flag `$1`, relative to the home unless absolute.
-      add_dir() {
-        local dir=$2
-        [[ $dir == /* ]] || dir=$HOME/$dir
-        if [ -d "$dir" ]; then
-          args+=("$1" "$dir")
-        fi
+      # Adds the existing dirs `$2...` with flag `$1`, relative to the home
+      # unless absolute.
+      add_dirs() {
+        local flag=$1 dir
+        shift
+        for dir in "$@"; do
+          [[ $dir == /* ]] || dir=$HOME/$dir
+          if [ -d "$dir" ]; then
+            args+=("$flag" "$dir")
+          fi
+        done
       }
-      for dir in ${lib.escapeShellArgs cfg.readOnlyDirs}; do
-        add_dir --dir-ro "$dir"
-      done
-      for dir in ${lib.escapeShellArgs cfg.readWriteDirs}; do
-        add_dir --dir-rw "$dir"
-      done
+      add_dirs --dir-ro ${lib.escapeShellArgs cfg.readOnlyDirs}
+      add_dirs --dir-rw ${lib.escapeShellArgs cfg.readWriteDirs}
       exec ${lib.getExe pkg} "''${args[@]}" "$@"
     '';
   };
