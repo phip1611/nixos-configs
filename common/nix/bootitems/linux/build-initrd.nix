@@ -180,12 +180,17 @@ makeInitrd {
         ${acpidSetup.setupScript}
       '';
     }
-    # Minimal user database: root and an unprivileged test user.
+    # Minimal user database: root, an unprivileged test user, and nobody.
+    #
+    # Programs such as passt expect the unprivileged user nobody (65534),
+    # which is also the kernel's overflow id for unmapped ids. The names
+    # follow NixOS.
     {
       symlink = "/etc/passwd";
       object = writeText "passwd" ''
         root:x:0:0:root:/:/bin/sh
         ${testUser}:x:1000:1000:${testUser}:/home/${testUser}:${bashInteractive}/bin/bash
+        nobody:x:65534:65534:nobody:/:${busybox'}/bin/false
       '';
     }
     {
@@ -193,6 +198,7 @@ makeInitrd {
       object = writeText "group" ''
         root:x:0:
         ${testUser}:x:1000:
+        nogroup:x:65534:
       '';
     }
     {
@@ -200,6 +206,7 @@ makeInitrd {
       object = writeText "shadow" ''
         root:${rootPasswordHash}:::::::
         ${testUser}:${testPasswordHash}:::::::
+        nobody:!:::::::
       '';
     }
     {
