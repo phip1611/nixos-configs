@@ -14,6 +14,11 @@ normal local session, but the agent only sees what you share. See
   terminal stops the VM and everything it started.
 - Same environment as on the host: user, UID, home path, shell, tools,
   dotfiles, the agents' global instructions, and Nix settings.
+- Passwordless `sudo`, rootful Docker, and `/dev/kvm` (nested
+  virtualization) in the VM, for example for Cloud Hypervisor's integration
+  tests in their container.
+- Docker's images don't take the VM's RAM: they live on an empty disk for
+  each VM, a sparse file on the host's disk.
 - Agent state (logins, sessions) lives in `~/.local/share/agent-vm/home/`,
   shared by all VMs. Each start imports the host's settings, skills, and
   sessions of the current directory (one-way), so `claude-vm --resume` and

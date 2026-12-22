@@ -16,5 +16,14 @@ instructions. Where they differ, these rules win:
 - SSH logins, e.g. `ssh` or `git push` via SSH, only work if the user started
   the VM with `--ssh`. Without it, Git uses HTTPS and the GitHub token for
   GitHub. Signing commits and tags always works.
+- You have passwordless `sudo`.
+- Docker is available, rootful.
+- `/dev/kvm` is available in this VM (nested virtualization): run VMs, e.g.
+  Cloud Hypervisor or QEMU, directly or in containers.
+- Nested VMs are much slower than VMs on the host, especially with a lot of
+  I/O. Before you start such a workload, tell the user and suggest
+  alternatives, e.g. that they run it on the host.
+- Everything outside the shared directories is lost when the VM stops, e.g.
+  changes made with `sudo` and Docker's images.
 - Missing Rust toolchains cannot be installed here. Ask the user to install
   them on the host.

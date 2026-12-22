@@ -15,8 +15,9 @@ with agent-vm's, such as `--debug`, go to agent-vm. Put them after `--` to pass
 them to the agent: `claude-vm -- --debug`. On NixOS, enable the module
 `phip1611.common.agent-vm` instead of using the package directly: it adds
 `claude-vm` and `codex-vm` (`agent-vm --agent ...`, with the same options)
-for the agents you enable, default directories (`~/dev` and `~/Downloads`
-read-only), and the nix-daemon proxy that VMs need for Nix.
+for the agents you enable, default directories (`~/dev`, `~/Downloads`, and
+`/etc/bootitems` read-only, `~/workloads` read-write for Cloud Hypervisor's
+integration tests), and the nix-daemon proxy that VMs need for Nix.
 
 See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 [SECURITY.md](SECURITY.md) for the threat model.
@@ -50,6 +51,8 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   host's ssh-agent and builds to the host's nix-daemon. Without `--ssh`, the
   ssh-agent proxy only allows Git signatures, and Git in the guest uses
   HTTPS for GitHub.
+- **VMs:** the guest has `/dev/kvm`, so the agent can run VMs nested in its
+  VM, also in containers.
 - **Resources:** the VM runs at the lowest CPU priority, and the kernel kills
   it first under memory pressure. Free page reporting returns unused guest
   memory to the host.

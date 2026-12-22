@@ -68,6 +68,10 @@ in
   boot.kernelModules = [
     "virtio_balloon"
     "vmw_vsock_virtio_transport"
+    # For /dev/kvm (nested virtualization). Only the one for the host's CPU
+    # vendor loads.
+    "kvm-amd"
+    "kvm-intel"
   ];
   # We use virtio-console instead of a serial port for performance reasons.
   boot.kernelParams = [
@@ -121,7 +125,6 @@ in
   systemd.services.mount-pstore.enable = false;
   nix.enable = false;
   networking.firewall.enable = false;
-  security.sudo.enable = false;
   services.timesyncd.enable = false;
   services.udisks2.enable = false;
   systemd.services.systemd-journal-flush.enable = false;
@@ -205,7 +208,14 @@ in
   # instead of failing.
   systemd.services."sshd@" = {
     unitConfig.DefaultDependencies = false;
-    after = [ "agent-vm-setup.service" ];
+    # Without the default dependencies, the session would start before the
+    # setuid wrappers exist, e.g. /run/wrappers/bin/sudo, and before Docker's
+    # socket listens.
+    after = [
+      "agent-vm-setup.service"
+      "docker.socket"
+      "suid-sgid-wrappers.service"
+    ];
     requires = [ "agent-vm-setup.service" ];
   };
 
@@ -215,7 +225,10 @@ in
   networking.useNetworkd = true;
   networking.useDHCP = false;
   systemd.network.networks."10-passt" = {
-    matchConfig.Type = "ether";
+    # Only passt's device, not e.g. the veth devices of containers. It is the
+    # guest's only virtio-net device: agent-vm passes no other, and Cloud
+    # Hypervisor has no API socket that could hot-plug one.
+    matchConfig.Driver = "virtio_net";
     networkConfig.DHCP = "yes";
     # passt offers MTU 65520, which makes traffic between the VM and the host
     # several times faster. networkd ignores it by default.
@@ -285,5 +298,49 @@ in
   # would replace them.
   environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" {
     developer_instructions = builtins.readFile ./guest-AGENTS.md;
+  };
+
+  # The VM is the isolation boundary: root in the guest gains nothing on the
+  # host, as the host enforces all policies (shares, ssh-agent, Nix).
+  security.sudo-rs = {
+    enable = true;
+    # For all users: the user only exists at runtime, see `guest-setup.sh`.
+    extraRules = [
+      {
+        users = [ "ALL" ];
+        commands = [
+          {
+            command = "ALL";
+            options = [ "NOPASSWD" ];
+          }
+        ];
+      }
+    ];
+  };
+  # Rootful Docker, as on most hosts: unlike rootless containers, it can
+  # give containers the privileges of root, e.g. for hugepages or larger
+  # pipes. Root in the guest gains nothing on the host, see sudo above.
+  virtualisation.docker = {
+    enable = true;
+    # Starts on first use, via its socket.
+    enableOnBoot = false;
+  };
+  systemd.sockets.docker = {
+    # Listens right away instead of after sysinit.target, see `sshd@`.
+    unitConfig.DefaultDependencies = false;
+    # The user only exists at runtime, so NixOS can't add it to the docker
+    # group. Access to the socket is root in the guest, like sudo.
+    socketConfig.SocketMode = lib.mkForce "0666";
+  };
+  # Docker's images and containers are on a disk from the host, not in the
+  # guest's RAM: images can be gigabytes. Not on virtiofs either: overlayfs
+  # can't use it as upper layer. The host formats the disk at each start, see
+  # `create_docker_disk()` in `src/host.rs`.
+  fileSystems."/var/lib/docker" = {
+    device = "/dev/disk/by-id/virtio-docker";
+    fsType = "ext4";
+    # The kernel would otherwise zero the inode tables in the background, up
+    # to a few GiB. The disk is new and reads as zeros anyway.
+    options = [ "noinit_itable" ];
   };
 }

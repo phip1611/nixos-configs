@@ -30,15 +30,19 @@ let
     name = "agent-vm";
     text = ''
       args=()
-      for dir in ${lib.escapeShellArgs cfg.readOnlyDirs}; do
-        if [ -d "$HOME/$dir" ]; then
-          args+=(--dir-ro "$HOME/$dir")
+      # Adds `$2` with flag `$1`, relative to the home unless absolute.
+      add_dir() {
+        local dir=$2
+        [[ $dir == /* ]] || dir=$HOME/$dir
+        if [ -d "$dir" ]; then
+          args+=("$1" "$dir")
         fi
+      }
+      for dir in ${lib.escapeShellArgs cfg.readOnlyDirs}; do
+        add_dir --dir-ro "$dir"
       done
       for dir in ${lib.escapeShellArgs cfg.readWriteDirs}; do
-        if [ -d "$HOME/$dir" ]; then
-          args+=(--dir-rw "$HOME/$dir")
-        fi
+        add_dir --dir-rw "$dir"
       done
       exec ${lib.getExe pkg} "''${args[@]}" "$@"
     '';
@@ -68,21 +72,32 @@ in
     readOnlyDirs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       description = ''
-        Directories relative to the user's home that every VM gets
-        read-only, if they exist.
+        Directories that every VM gets read-only, if they exist. Relative
+        paths are relative to the user's home.
       '';
       default = [
         "dev"
         "Downloads"
-      ];
+      ]
+      # Test files for Cloud Hypervisor's integration tests. `or`: the
+      # bootitems module may not be imported.
+      ++ lib.optional (config.phip1611.bootitems.enable or false) "/etc/bootitems";
+      defaultText = lib.literalExpression ''
+        [ "dev" "Downloads" ]
+        ++ lib.optional config.phip1611.bootitems.enable "/etc/bootitems"
+      '';
     };
     readWriteDirs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       description = ''
-        Directories relative to the user's home that every VM gets
-        read-write, if they exist.
+        Directories that every VM gets read-write, if they exist. Relative
+        paths are relative to the user's home.
       '';
-      default = [ ];
+      default = [
+        # Test files for Cloud Hypervisor's integration tests, which they
+        # download and update.
+        "workloads"
+      ];
     };
   };
 
