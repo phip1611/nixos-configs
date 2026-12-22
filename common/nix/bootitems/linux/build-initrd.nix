@@ -46,6 +46,18 @@ let
 
   hostname = "tinylinux";
 
+  # Fixed, well-known passwords: the initrd only runs in throwaway test VMs.
+  # Hashes are from `openssl passwd -6 -salt tinylinux <password>`.
+  rootPassword = "root";
+  testUser = "test";
+  testPassword = "test";
+  rootPasswordHash = "$6$tinylinux$6AC3QwjthTv9gAXkDNO1VzFegXDGigFH8ijtolfzE/FAnZPH5A/rjHH80ZCN4qdElyTjh8IQlILzq8WgXO8qf/";
+  testPasswordHash = "$6$tinylinux$7RZEJuWxlD3JAZjiMWBXVtWiz8/ahZmJlV5hWrmAoMJWNduVkxLXVd0yGMkY/YqZhTDJgfpUAxuArhxzKzvSc/";
+
+  # Files in the Nix store can't be setuid, so rcS creates a setuid copy of
+  # busybox here at boot. `su` needs it to switch from the test user to root.
+  wrappersDir = "/run/wrappers/bin";
+
   # The one and only shell (a bash shell) the user sees. Due to the nature of
   # how I use these initrds, the machine is gracefully shut down once the
   # shell is exited (`exit` or `CTRL+D`).
@@ -55,8 +67,8 @@ let
   initShell = writers.writeBash "init-shell" ''
     source /etc/profile
 
-    # Set shell prompt
-    export PS1="bash/root# "
+    # Set shell prompt. It also shows the user after `su`.
+    export PS1='bash/\u\$ '
 
     # A serial console has no window size, so tools like htop assume 80x24.
     # `resize` asks the terminal for its size. Run it again after resizing
@@ -108,7 +120,7 @@ makeInitrd {
     {
       symlink = "/etc/profile";
       object = writeScript "configure-shell-env" ''
-        export PATH=${
+        export PATH=${wrappersDir}:${
           lib.makeBinPath (
             additionalPackages
             ++ [
@@ -131,12 +143,24 @@ makeInitrd {
         echo =================================
         echo 🎉 HELLO FROM PHIPS TINY LINUX 🎉
         echo =================================
+        echo "Users: root (password: ${rootPassword}),"
+        echo "       ${testUser} (password: ${testPassword})"
 
         mkdir -p /proc /sys /tmp /run /var /var/log
         mount -t proc none /proc
         mount -t sysfs none /sys
         mount -t tmpfs none /tmp
         mount -t tmpfs none /run
+
+        # Setuid copy of busybox, so the test user can switch to root via
+        # `su` (busybox runs the applet named like the file). The test user
+        # also gets a home directory.
+        mkdir -p ${wrappersDir}
+        cp ${busybox'}/bin/busybox ${wrappersDir}/su
+        chmod 4755 ${wrappersDir}/su
+
+        mkdir -p /home/${testUser}
+        chown ${testUser}:${testUser} /home/${testUser}
 
         # The kernel creates all device nodes in devtmpfs, also for devices
         # that are hot-plugged later. Requires CONFIG_DEVTMPFS=y.
@@ -156,17 +180,33 @@ makeInitrd {
         ${acpidSetup.setupScript}
       '';
     }
-    # Minimal user database, so tools can resolve uid/gid 0.
+    # Minimal user database: root, an unprivileged test user, and nobody.
+    #
+    # Programs such as passt expect the unprivileged user nobody (65534),
+    # which is also the kernel's overflow id for unmapped ids. The names
+    # follow NixOS.
     {
       symlink = "/etc/passwd";
       object = writeText "passwd" ''
         root:x:0:0:root:/:/bin/sh
+        ${testUser}:x:1000:1000:${testUser}:/home/${testUser}:${bashInteractive}/bin/bash
+        nobody:x:65534:65534:nobody:/:${busybox'}/bin/false
       '';
     }
     {
       symlink = "/etc/group";
       object = writeText "group" ''
         root:x:0:
+        ${testUser}:x:1000:
+        nogroup:x:65534:
+      '';
+    }
+    {
+      symlink = "/etc/shadow";
+      object = writeText "shadow" ''
+        root:${rootPasswordHash}:::::::
+        ${testUser}:${testPasswordHash}:::::::
+        nobody:!:::::::
       '';
     }
     {
