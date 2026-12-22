@@ -100,7 +100,9 @@ initrd.
 - hypervisor detection
 - timers: hpet, pm_timer
 - IOMMU
-- memory: no swap, huge page support
+- memory: no swap, huge pages (incl. hugetlbfs), userfaultfd, and hotplug
+  via ACPI and virtio-mem
+- core scheduling for SMT
 - some hardware/firmware/memory sanity checks
 - serial device
 - PS2 and i8042
