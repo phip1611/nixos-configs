@@ -96,9 +96,25 @@ makeInitrd {
     # The init tool properly sets up signals as Linux expects a typical
     # init process to do. For example, this is needed to prevent SIGINIT
     # resulting in a "attempted to kill init" kernel panic.
+    #
+    # The kernel unpacks the initrd into the rootfs, the bottom of the
+    # mount tree, where pivot_root() doesn't work. Tools such as passt and
+    # virtiofsd need pivot_root() for their sandboxes. Therefore, /init
+    # first puts a bind mount of the initramfs (same files, nothing
+    # copied) on top of /, chroots into it, and then execs busybox init,
+    # which keeps PID 1.
     {
       symlink = "/init";
-      object = "${busybox'}/bin/init";
+      object = writeScript "init" ''
+        #!${busybox'}/bin/sh
+        PATH=${busybox'}/bin
+        mkdir /newroot
+        mount -o bind / /newroot
+        cd /newroot
+        mount --move . /
+        rmdir newroot
+        exec chroot . ${busybox'}/bin/init
+      '';
     }
     # Without this file, busybox's init uses a built-in default that also
     # starts shells on tty2-4 and refers to commands that are not in its

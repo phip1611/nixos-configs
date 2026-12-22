@@ -45,6 +45,8 @@ to use not less than 700MB of RAM.
 - mounted `/proc`, `/sys`, `/dev` (devtmpfs), `/dev/pts`, `/dev/shm`, `/tmp`,
   `/run`, tracefs, debugfs, and cgroup2
 - loopback network interface is up
+- `/` is a bind mount of the initramfs, so `pivot_root()` works, e.g. for the
+  sandboxes of passt and virtiofsd
 - the shell starts as `root` (password `root`), and `su test` switches to the
   unprivileged user `test` (password `test`)
 - power button and shell exit power off the machine
