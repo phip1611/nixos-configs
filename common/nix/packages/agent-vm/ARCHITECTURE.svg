@@ -74,11 +74,11 @@
 <text x="135.0" y="488" font-size="11" text-anchor="middle" fill="#555">SSH key use</text>
 <polyline points="300,429 300,475 232,475" fill="none" stroke="#3b6ea5" stroke-width="1.6" marker-end="url(#a3b6ea5)"/>
 <rect x="320" y="452" width="162" height="46" rx="7" fill="#f7f1e8" stroke="#a5917a" stroke-width="1.2"/>
-<text x="401.0" y="472" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">Docker disk</text>
+<text x="401.0" y="472" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">Scratch disk</text>
 <text x="401.0" y="488" font-size="11" text-anchor="middle" fill="#555">sparse file, deleted</text>
 <rect x="660" y="452" width="190" height="46" rx="7" fill="#f7f1e8" stroke="#a5917a" stroke-width="1.2"/>
-<text x="755.0" y="472" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">/var/lib/docker</text>
-<text x="755.0" y="488" font-size="11" text-anchor="middle" fill="#555">ext4, new for each VM</text>
+<text x="755.0" y="472" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">/scratch</text>
+<text x="755.0" y="488" font-size="11" text-anchor="middle" fill="#555">ext4: Docker, /var/tmp</text>
 <line x1="482" y1="475" x2="658" y2="475" stroke="#a5917a" stroke-width="1.6" marker-start="url(#aa5917a)" marker-end="url(#aa5917a)"/>
 <text x="570" y="469" font-size="11" text-anchor="middle" fill="#a5917a" font-weight="bold">virtio-blk</text>
 <rect x="880" y="160" width="200" height="406" rx="8" fill="#ffe9d6" stroke="#d2691e" stroke-width="1.2"/>

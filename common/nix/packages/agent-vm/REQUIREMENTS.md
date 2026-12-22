@@ -17,8 +17,9 @@ normal local session, but the agent only sees what you share. See
 - Passwordless `sudo`, rootful Docker, and `/dev/kvm` (nested
   virtualization) in the VM, for example for Cloud Hypervisor's integration
   tests in their container.
-- Docker's images don't take the VM's RAM: they live on an empty disk for
-  each VM, a sparse file on the host's disk.
+- Large files that don't need to last, e.g. Docker's images and `/var/tmp`,
+  don't take the VM's RAM: they live on a scratch disk that is new for each
+  VM, a sparse file on the host's disk.
 - Agent state (logins, sessions) lives in `~/.local/share/agent-vm/home/`,
   shared by all VMs. Each start imports the host's settings, skills, and
   sessions of the current directory (one-way), so `claude-vm --resume` and
