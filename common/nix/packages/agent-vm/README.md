@@ -4,6 +4,11 @@ Runs a coding agent (Claude Code or Codex) in an isolated Cloud Hypervisor
 microVM. It feels like a normal local session, but the agent only sees what
 you share.
 
+agent-vm is tailored to my workflow, Cloud Hypervisor development in Rust:
+shared Rust toolchains, nested KVM, and Docker for its integration tests.
+Most of it works for any project, though. It was built over many iterations
+and benchmarks to balance performance, security, and convenience.
+
 ```text
 agent-vm --agent claude|codex [--dir-ro PATH]... [--dir-rw PATH]... [--ssh]
          [--shell] [AGENT_ARGS...]
