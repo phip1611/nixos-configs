@@ -139,7 +139,8 @@ initrd.
 - `/dev/cpuid` and `/dev/msr` subsystems
 - `/dev/event` subsystem (`CONFIG_INPUT` and event interface)
 - eBPF with JIT
-- multiuser, namespaces, cgroups
+- multiuser, namespaces, cgroups with the cpu, cpuset, memory, and pids
+  controllers
 - debugging helpers: verbose printk logs, tracing (incl. kprobes and syscall
   tracepoints), stacktraces, debugfs, and GDB scripts (`lx-*` commands)
 - Magic SysRq (also via a serial BREAK), soft-lockup and hung-task detection,
