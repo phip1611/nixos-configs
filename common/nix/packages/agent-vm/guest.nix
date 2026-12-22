@@ -215,7 +215,10 @@ in
   networking.useNetworkd = true;
   networking.useDHCP = false;
   systemd.network.networks."10-passt" = {
-    matchConfig.Type = "ether";
+    # Only passt's device, not e.g. the veth devices of containers. It is the
+    # guest's only virtio-net device: agent-vm passes no other, and Cloud
+    # Hypervisor has no API socket that could hot-plug one.
+    matchConfig.Driver = "virtio_net";
     networkConfig.DHCP = "yes";
     # passt offers MTU 65520, which makes traffic between the VM and the host
     # several times faster. networkd ignores it by default.
