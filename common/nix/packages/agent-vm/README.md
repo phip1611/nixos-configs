@@ -36,6 +36,8 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 
 ## How It Works
 
+![Architecture](ARCHITECTURE.svg)
+
 - **Boot:** direct kernel boot of a disk-less NixOS guest. The root file
   system is a tmpfs, and `/nix/store` comes read-only from the host.
 - **Shares:** one unprivileged, sandboxed `virtiofsd` per directory, mounted
