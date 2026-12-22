@@ -315,9 +315,7 @@ in
   };
   # Rootful Docker, as on most hosts: unlike rootless containers, it can
   # give containers the privileges of root, e.g. for hugepages or larger
-  # pipes. Root in the guest gains nothing on the host, see sudo above. Its
-  # storage lives in the guest's RAM: overlayfs can't use virtiofs as upper
-  # layer.
+  # pipes. Root in the guest gains nothing on the host, see sudo above.
   virtualisation.docker = {
     enable = true;
     # Starts on first use, via its socket.
@@ -329,5 +327,16 @@ in
     # The user only exists at runtime, so NixOS can't add it to the docker
     # group. Access to the socket is root in the guest, like sudo.
     socketConfig.SocketMode = lib.mkForce "0666";
+  };
+  # Docker's images and containers are on a disk from the host, not in the
+  # guest's RAM: images can be gigabytes. Not on virtiofs either: overlayfs
+  # can't use it as upper layer. The host formats the disk at each start, see
+  # `create_docker_disk()` in `src/host.rs`.
+  fileSystems."/var/lib/docker" = {
+    device = "/dev/disk/by-id/virtio-docker";
+    fsType = "ext4";
+    # The kernel would otherwise zero the inode tables in the background, up
+    # to a few GiB. The disk is new and reads as zeros anyway.
+    options = [ "noinit_itable" ];
   };
 }

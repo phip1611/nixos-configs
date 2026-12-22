@@ -2,6 +2,7 @@
 # See REQUIREMENTS.md and SECURITY.md.
 {
   cloud-hypervisor,
+  e2fsprogs,
   git,
   lib,
   linuxPackages_latest,
@@ -58,6 +59,7 @@ runCommand "agent-vm"
       --prefix PATH : ${
         lib.makeBinPath [
           cloud-hypervisor
+          e2fsprogs
           openssh
           passt
           virtiofsd

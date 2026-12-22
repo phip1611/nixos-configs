@@ -29,6 +29,9 @@ const OOM_SCORE_ADJ: &str = "1000";
 /// guest may use. With Cloud Hypervisor's hybrid vsock, the host side is a
 /// Unix socket for each VM, so all VMs can use the same ID.
 const GUEST_CID: u32 = 3;
+/// The guest finds the Docker disk as `/dev/disk/by-id/virtio-docker`, see
+/// `guest.nix`.
+const DOCKER_DISK_SERIAL: &str = "docker";
 
 /// Cloud Hypervisor's output, in the log dir.
 pub const CH_LOG: &str = "cloud-hypervisor.log";
@@ -85,6 +88,8 @@ pub struct Plan {
     pub known_hosts: PathBuf,
     /// The nix-daemon proxy of the NixOS module.
     pub nix_daemon_socket: PathBuf,
+    /// The guest's empty disk for Docker's images.
+    pub docker_disk: PathBuf,
     /// Write the guest's console to `log_dir`.
     pub console_log: bool,
 }
@@ -268,6 +273,11 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         ))
         .arg("--vsock")
         .arg(format!("cid={GUEST_CID},socket={}", plan.vsock.display()))
+        .arg("--disk")
+        .arg(format!(
+            "path={},serial={DOCKER_DISK_SERIAL},image_type=raw",
+            plan.docker_disk.display()
+        ))
         .arg("--fs");
     for fs in &plan.filesystems {
         cmd.arg(format!("tag={},socket={}", fs.tag, fs.socket.display()));
