@@ -134,6 +134,7 @@ initrd.
 - kernel config file is available at runtime via `/proc/config.gz`
 - `/dev/[u]random` subsystem
 - `/dev/mem` subsystem
+- `/proc/kcore` for live debugging, e.g. with drgn or gdb
 - `/proc` and `/sys` file systems, and devtmpfs for `/dev`
 - tmpfs
 - `/dev/cpuid` and `/dev/msr` subsystems
@@ -168,7 +169,8 @@ initrd.
 - file locking (`flock()` and `fcntl()` locks)
 - futex
 - inotify
-- kexec
+- kexec, incl. `kexec_file_load()` (`kexec -s`) and kdump (`crashkernel=` and
+  `/proc/vmcore`)
 - open by file handle (`name_to_handle_at()`)
 - `process_vm_readv()` and `process_vm_writev()`
 - seccomp
