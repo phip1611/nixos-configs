@@ -161,9 +161,14 @@ initrd.
 
 - epoll
 - eventfd
+- file locking (`flock()` and `fcntl()` locks)
 - futex
+- inotify
 - kexec
+- open by file handle (`name_to_handle_at()`)
+- `process_vm_readv()` and `process_vm_writev()`
 - seccomp
+- signalfd
 - System V IPC
 - timerfd
 
