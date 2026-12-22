@@ -105,6 +105,14 @@ pub(crate) fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
         let mut writable = Vec::new();
         match find_repo(cwd) {
             Some(repo) => {
+                let common_dir = repo.common_dir.as_deref();
+                for path in missing_worktrees(common_dir.unwrap_or(&repo.root.join(".git"))) {
+                    eprintln!(
+                        "agent-vm: the Git worktree {} doesn't exist on the host, e.g. because \
+                         a VM created it outside of {SHARED_TMP}",
+                        path.display()
+                    );
+                }
                 writable.push(check(&repo.root)?);
                 if let Some(common_dir) = repo.common_dir {
                     writable.push(check(&common_dir)?);
@@ -346,6 +354,25 @@ fn worktrees(common_dir: &Path) -> Vec<PathBuf> {
     worktrees
 }
 
+/// The linked worktrees of the repository with the Git directory
+/// `common_dir` whose directory doesn't exist. Git keeps their entries until
+/// `git worktree prune`. A worktree that a VM created outside of the shares
+/// is lost or only exists in that VM.
+fn missing_worktrees(common_dir: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(common_dir.join("worktrees"));
+    entries
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let dot_git = entry
+                .path()
+                .join(read_small(&entry.path().join("gitdir"))?.trim());
+            (!dot_git.exists()).then(|| dot_git.parent().map(Path::to_owned))?
+        })
+        .collect()
+}
+
 /// Reads a small regular file. Git metadata can be untrusted: a FIFO would
 /// block, and a link to `/dev/zero` would never end.
 fn read_small(path: &Path) -> Option<String> {
@@ -429,6 +456,16 @@ mod tests {
 
         let repo = find_repo(&main).expect("the repo should be found");
         assert_eq!(repo.worktrees, [main, wt]);
+    }
+
+    #[test]
+    fn missing_worktrees_are_found() {
+        let tmp = TempDir::new("missing-worktrees");
+        let (main, wt) = repo_with_worktree(&tmp);
+        assert_eq!(missing_worktrees(&main.join(".git")), Vec::<PathBuf>::new());
+
+        fs::remove_dir_all(&wt).expect("the worktree should be removable");
+        assert_eq!(missing_worktrees(&main.join(".git")), [wt]);
     }
 
     /// The VM can write the worktree entries in the Git directory and
