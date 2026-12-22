@@ -151,7 +151,8 @@ initrd.
 
 - basic block device support
 - no ATA, SATA, or IDE: attach disks via virtio-blk (QEMU: `-drive if=virtio`)
-- EXT2, EXT4, and squashfs
+- null_blk (`/dev/nullb0`): a block device without storage, e.g. for fio
+- EXT2, EXT4, squashfs, and VFAT (e.g. EFI system partitions)
 - virtio-pmem as `/dev/pmem0`, with DAX (`mount -o dax`), and FUSE_DAX
 - async I/O
 
