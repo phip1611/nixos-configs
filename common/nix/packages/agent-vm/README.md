@@ -15,8 +15,9 @@ with agent-vm's, such as `--debug`, go to agent-vm. Put them after `--` to pass
 them to the agent: `claude-vm -- --debug`. On NixOS, enable the module
 `phip1611.common.agent-vm` instead of using the package directly: it adds
 `claude-vm` and `codex-vm` (`agent-vm --agent ...`, with the same options)
-for the agents you enable, default directories (`~/dev` and `~/Downloads`
-read-only), and the nix-daemon proxy that VMs need for Nix.
+for the agents you enable, default directories (`~/dev`, `~/Downloads`, and
+`/etc/bootitems` read-only, `~/workloads` read-write for Cloud Hypervisor's
+integration tests), and the nix-daemon proxy that VMs need for Nix.
 
 See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 [SECURITY.md](SECURITY.md) for the threat model.
