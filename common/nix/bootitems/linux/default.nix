@@ -201,6 +201,9 @@ let
         (old.additionalPackages or [ ])
         ++ (with pkgs; [
           cloud-hypervisor
+          # vhost-user backends for virtio-net and virtio-fs
+          passt
+          virtiofsd
           # Very big; long build process and unpacking during runtime
           # qemu
         ]);

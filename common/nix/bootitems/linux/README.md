@@ -45,6 +45,8 @@ to use not less than 700MB of RAM.
 - mounted `/proc`, `/sys`, `/dev` (devtmpfs), `/dev/pts`, `/dev/shm`, `/tmp`,
   `/run`, tracefs, debugfs, and cgroup2
 - loopback network interface is up
+- `/` is a bind mount of the initramfs, so `pivot_root()` works, e.g. for the
+  sandboxes of passt and virtiofsd
 - the shell starts as `root` (password `root`), and `su test` switches to the
   unprivileged user `test` (password `test`)
 - power button and shell exit power off the machine
@@ -65,6 +67,15 @@ Everything from minimal initrd plus:
 - jq
 - kexec-tools
 - `e2fsck`, `mkfs.ext4`, and `resize2fs`
+
+### vmms
+
+Everything from default initrd plus:
+
+- Cloud Hypervisor, with passt and virtiofsd as vhost-user backends for
+  virtio-net and virtio-fs
+- the stable kernel and the minimal initrd in `/etc/bootitems` for nested
+  guests
 
 ## Kernel
 
@@ -100,7 +111,9 @@ initrd.
 - hypervisor detection
 - timers: hpet, pm_timer
 - IOMMU
-- memory: no swap, huge page support
+- memory: no swap, huge pages (incl. hugetlbfs), userfaultfd, and hotplug
+  via ACPI and virtio-mem
+- core scheduling for SMT
 - some hardware/firmware/memory sanity checks
 - serial device
 - PS2 and i8042
@@ -132,12 +145,14 @@ initrd.
 - kernel config file is available at runtime via `/proc/config.gz`
 - `/dev/[u]random` subsystem
 - `/dev/mem` subsystem
+- `/proc/kcore` for live debugging, e.g. with drgn or gdb
 - `/proc` and `/sys` file systems, and devtmpfs for `/dev`
 - tmpfs
 - `/dev/cpuid` and `/dev/msr` subsystems
 - `/dev/event` subsystem (`CONFIG_INPUT` and event interface)
 - eBPF with JIT
-- multiuser, namespaces, cgroups
+- multiuser, namespaces (incl. user namespaces), cgroups with the cpu, cpuset,
+  memory, and pids controllers
 - debugging helpers: verbose printk logs, tracing (incl. kprobes and syscall
   tracepoints), stacktraces, debugfs, and GDB scripts (`lx-*` commands)
 - Magic SysRq (also via a serial BREAK), soft-lockup and hung-task detection,
@@ -148,8 +163,9 @@ initrd.
 
 - basic block device support
 - no ATA, SATA, or IDE: attach disks via virtio-blk (QEMU: `-drive if=virtio`)
-- EXT2, EXT4, and squashfs
-- DAX and FUSE_DAX support
+- null_blk (`/dev/nullb0`): a block device without storage, e.g. for fio
+- EXT2, EXT4, squashfs, and VFAT (e.g. EFI system partitions)
+- virtio-pmem as `/dev/pmem0`, with DAX (`mount -o dax`), and FUSE_DAX
 - async I/O
 
 #### Networking
@@ -161,9 +177,15 @@ initrd.
 
 - epoll
 - eventfd
+- file locking (`flock()` and `fcntl()` locks)
 - futex
-- kexec
+- inotify
+- kexec, incl. `kexec_file_load()` (`kexec -s`) and kdump (`crashkernel=` and
+  `/proc/vmcore`)
+- open by file handle (`name_to_handle_at()`)
+- `process_vm_readv()` and `process_vm_writev()`
 - seccomp
+- signalfd
 - System V IPC
 - timerfd
 
