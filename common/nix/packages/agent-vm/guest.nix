@@ -113,7 +113,7 @@ in
     neededForBoot = true;
   };
 
-  # Speed up boot and drop what a disk-less single-purpose VM does not need.
+  # Speed up boot and drop what a single-purpose VM does not need.
   # Partly inspired by https://github.com/cyberus-technology/libvirt-tests/pull/64
   documentation.enable = false;
   environment.defaultPackages = [ ];
@@ -332,15 +332,51 @@ in
     # group. Access to the socket is root in the guest, like sudo.
     socketConfig.SocketMode = lib.mkForce "0666";
   };
-  # Docker's images and containers are on a disk from the host, not in the
-  # guest's RAM: images can be gigabytes. Not on virtiofs either: overlayfs
-  # can't use it as upper layer. The host formats the disk at each start, see
-  # `create_docker_disk()` in `src/host.rs`.
-  fileSystems."/var/lib/docker" = {
-    device = "/dev/disk/by-id/virtio-docker";
+  # A disk from the host for large files that don't need to last, so that
+  # they don't take the guest's RAM: Docker's images and containers, which
+  # can be gigabytes, and /var/tmp. Not virtiofs: overlayfs can't use it as
+  # upper layer. The host formats the disk at each start, see `create()` in
+  # `src/scratch.rs`. More directories can become bind mounts of it, like
+  # the ones below.
+  fileSystems."/scratch" = {
+    device = "/dev/disk/by-id/virtio-scratch";
     fsType = "ext4";
     # The kernel would otherwise zero the inode tables in the background, up
     # to a few GiB. The disk is new and reads as zeros anyway.
     options = [ "noinit_itable" ];
+  };
+  fileSystems."/var/lib/docker" = {
+    device = "/scratch/docker";
+    fsType = "none";
+    options = [ "bind" ];
+    depends = [ "/scratch" ];
+  };
+  fileSystems."/var/tmp" = {
+    device = "/scratch/tmp";
+    fsType = "none";
+    options = [ "bind" ];
+    depends = [ "/scratch" ];
+  };
+  # Creates the sources of the bind mounts on the new, empty disk.
+  systemd.services.scratch-dirs = {
+    unitConfig.DefaultDependencies = false;
+    requires = [ "scratch.mount" ];
+    after = [ "scratch.mount" ];
+    before = [
+      "var-lib-docker.mount"
+      "var-tmp.mount"
+    ];
+    requiredBy = [
+      "var-lib-docker.mount"
+      "var-tmp.mount"
+    ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      install -d -m 0710 /scratch/docker
+      install -d -m 1777 /scratch/tmp
+    '';
   };
 }

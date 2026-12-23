@@ -10,6 +10,7 @@
 use crate::journal;
 use anyhow::{Result, bail};
 use std::path::Path;
+use std::{fs, io};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
@@ -29,7 +30,7 @@ const MAX_MESSAGE: usize = 256 * 1024;
 /// Serves one connection from the guest: forwards allowed requests to the
 /// host's agent at `upstream`, and logs each signature request. Without
 /// `allow_ssh`, only Git signatures are allowed.
-pub async fn handle(
+pub(crate) async fn handle(
     vm: String,
     mut guest: UnixStream,
     upstream: &Path,
@@ -87,7 +88,7 @@ pub async fn handle(
 async fn read_message(stream: &mut UnixStream) -> Result<Option<Vec<u8>>> {
     let len = match stream.read_u32().await {
         Ok(len) => len as usize,
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(e.into()),
     };
     if len == 0 || len > MAX_MESSAGE {
@@ -174,7 +175,7 @@ impl<'a> Purpose<'a> {
 /// Looks up the host names for a host key in `known_hosts`.
 fn host_name(key: &[u8], known_hosts: &Path) -> Option<String> {
     let key = base64(key);
-    let content = std::fs::read_to_string(known_hosts).ok()?;
+    let content = fs::read_to_string(known_hosts).ok()?;
     content.lines().find_map(|line| {
         let mut fields = line.split_whitespace();
         let hosts = fields.next()?;

@@ -4,12 +4,16 @@
 use crate::{agent, journal, ports, vsock};
 use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
+use std::io;
+use std::os::fd::RawFd;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UnixListener;
 use tokio::process::{Child, Command};
+use tokio::time::sleep;
 
 /// The lowest priority, for this process and its children. Nice values range
 /// from -20 (highest) to 19 (lowest), see setpriority(2). `PRIO_MAX` is 20,
@@ -29,14 +33,18 @@ const OOM_SCORE_ADJ: &str = "1000";
 /// guest may use. With Cloud Hypervisor's hybrid vsock, the host side is a
 /// Unix socket for each VM, so all VMs can use the same ID.
 const GUEST_CID: u32 = 3;
-/// The guest finds the Docker disk as `/dev/disk/by-id/virtio-docker`, see
-/// `guest.nix`.
-const DOCKER_DISK_SERIAL: &str = "docker";
+/// The guest finds the scratch disk as `/dev/disk/by-id/virtio-scratch`,
+/// see `guest.nix`.
+const SCRATCH_DISK_SERIAL: &str = "scratch";
 
 /// Cloud Hypervisor's output, in the log dir.
-pub const CH_LOG: &str = "cloud-hypervisor.log";
+pub(crate) const CH_LOG: &str = "cloud-hypervisor.log";
+/// How Cloud Hypervisor's SIGSYS handler starts its line in `CH_LOG` for a
+/// system call that its seccomp filter forbids, e.g. `Probable seccomp
+/// violation: si_syscall=41 si_arch=0xc000003e thread=vcpu0`.
+pub(crate) const SECCOMP_VIOLATION: &str = "Probable seccomp violation:";
 /// The guest's console, in the log dir, with `--debug`.
-pub const CONSOLE_LOG: &str = "console.log";
+pub(crate) const CONSOLE_LOG: &str = "console.log";
 
 /// Lowers the priority of this process and of all processes it starts, which
 /// inherit it: the lowest CPU priority, and the OOM killer kills it first.
@@ -44,18 +52,18 @@ pub const CONSOLE_LOG: &str = "console.log";
 /// With cgroup v2, the nice value only counts within the same cgroup, e.g. the
 /// terminal's. Under load, a VM still gets the same CPU share as the user's
 /// other apps, like a `cargo build` in the terminal.
-pub fn lower_priority() -> Result<()> {
+pub(crate) fn lower_priority() -> Result<()> {
     // SAFETY: plain syscall. On Linux, it only changes the calling thread, so
     // call it before other threads start. They inherit the value.
     if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, NICE) } != 0 {
-        return Err(std::io::Error::last_os_error()).context("cannot lower the CPU priority");
+        return Err(io::Error::last_os_error()).context("cannot lower the CPU priority");
     }
     fs::write("/proc/self/oom_score_adj", OOM_SCORE_ADJ)?;
     Ok(())
 }
 
 /// Everything needed to start one VM.
-pub struct Plan {
+pub(crate) struct Plan {
     /// The session name, for logs.
     pub name: String,
     /// Cloud Hypervisor's hybrid vsock socket, see `vsock.rs`.
@@ -88,14 +96,15 @@ pub struct Plan {
     pub known_hosts: PathBuf,
     /// The nix-daemon proxy of the NixOS module.
     pub nix_daemon_socket: PathBuf,
-    /// The guest's empty disk for Docker's images.
-    pub docker_disk: PathBuf,
+    /// The guest's empty disk for large files that don't need to last, a
+    /// deleted file. Cloud Hypervisor inherits it.
+    pub scratch_disk: RawFd,
     /// Write the guest's console to `log_dir`.
     pub console_log: bool,
 }
 
 /// One virtiofs share.
-pub struct Filesystem {
+pub(crate) struct Filesystem {
     /// The virtiofs tag that the guest mounts.
     pub tag: String,
     /// The shared host directory.
@@ -111,7 +120,7 @@ pub struct Filesystem {
 }
 
 /// A running VM. Its processes die with the host process.
-pub struct Vm {
+pub(crate) struct Vm {
     cloud_hypervisor: Child,
     /// passt and one virtiofsd per share.
     _helpers: Vec<Child>,
@@ -120,11 +129,11 @@ pub struct Vm {
 impl Vm {
     /// Starts the host services for the guest, one virtiofsd per share,
     /// passt, and then Cloud Hypervisor.
-    pub async fn start(plan: Plan) -> Result<Self> {
+    pub(crate) async fn start(plan: Plan) -> Result<Self> {
         if let Some(upstream) = &plan.ssh_auth_sock {
             serve_ssh_agent(&plan, upstream.clone())?;
         }
-        std::os::unix::fs::symlink(
+        symlink(
             &plan.nix_daemon_socket,
             vsock::listener_path(&plan.vsock, ports::NIX_DAEMON),
         )?;
@@ -144,12 +153,12 @@ impl Vm {
     }
 
     /// Returns the exit status if the VM stopped.
-    pub fn try_wait(&mut self) -> Result<Option<ExitStatus>> {
+    pub(crate) fn try_wait(&mut self) -> Result<Option<ExitStatus>> {
         Ok(self.cloud_hypervisor.try_wait()?)
     }
 
     /// Stops the VM. virtiofsd and passt exit with it.
-    pub async fn stop(mut self) {
+    pub(crate) async fn stop(mut self) {
         let _ = self.cloud_hypervisor.kill().await;
     }
 }
@@ -162,8 +171,11 @@ fn serve_ssh_agent(plan: &Plan, upstream: PathBuf) -> Result<()> {
     let upstream = Arc::new(upstream);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let (name, upstream, known_hosts) =
-                (name.clone(), upstream.clone(), known_hosts.clone());
+            let (name, upstream, known_hosts) = (
+                name.clone(),
+                Arc::clone(&upstream),
+                Arc::clone(&known_hosts),
+            );
             tokio::spawn(async move {
                 if let Err(e) =
                     agent::handle(name.clone(), stream, &upstream, &known_hosts, allow_ssh).await
@@ -242,7 +254,13 @@ fn spawn_virtiofsd(plan: &Plan, fs: &Filesystem) -> Result<Child> {
 /// Starts Cloud Hypervisor: direct kernel boot, with all devices.
 fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
     let mut cmd = Command::new("cloud-hypervisor");
-    cmd.arg("--kernel")
+    // Restricts Cloud Hypervisor to the paths in its configuration, and to
+    // the system calls that each of its threads needs. A forbidden system
+    // call stops it, and it logs the call, see `SECCOMP_VIOLATION`.
+    cmd.arg("--landlock")
+        .arg("--seccomp")
+        .arg("true")
+        .arg("--kernel")
         .arg(&plan.kernel)
         .arg("--initramfs")
         .arg(&plan.initrd)
@@ -274,14 +292,27 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         ))
         .arg("--vsock")
         .arg(format!("cid={GUEST_CID},socket={}", plan.vsock.display()))
+        // Via its own `/proc` entry: Landlock doesn't let it access the
+        // entries of other processes, e.g. agent-vm's.
         .arg("--disk")
         .arg(format!(
-            "path={},serial={DOCKER_DISK_SERIAL},image_type=raw",
-            plan.docker_disk.display()
+            "path=/proc/self/fd/{},serial={SCRATCH_DISK_SERIAL},image_type=raw",
+            plan.scratch_disk
         ))
         .arg("--fs");
     for fs in &plan.filesystems {
         cmd.arg(format!("tag={},socket={}", fs.tag, fs.socket.display()));
+    }
+    // Copied out: the closure must not borrow `plan`.
+    let scratch_disk = plan.scratch_disk;
+    // SAFETY: fcntl() is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(scratch_disk, libc::F_SETFD, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
     spawn(cmd, &plan.log_dir.join(CH_LOG))
 }
@@ -297,7 +328,7 @@ fn spawn(mut cmd: Command, log: &Path) -> Result<Child> {
     unsafe {
         cmd.pre_exec(|| {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                return Err(std::io::Error::last_os_error());
+                return Err(io::Error::last_os_error());
             }
             Ok(())
         });
@@ -313,7 +344,7 @@ async fn wait_for_socket(path: &Path) -> Result<()> {
         if path.exists() {
             return Ok(());
         }
-        tokio::time::sleep(Duration::from_millis(2)).await;
+        sleep(Duration::from_millis(2)).await;
     }
     bail!("timeout waiting for {}", path.display())
 }

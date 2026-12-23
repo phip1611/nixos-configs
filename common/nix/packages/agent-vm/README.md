@@ -4,6 +4,11 @@ Runs a coding agent (Claude Code or Codex) in an isolated Cloud Hypervisor
 microVM. It feels like a normal local session, but the agent only sees what
 you share.
 
+agent-vm is tailored to my workflow, Cloud Hypervisor development in Rust:
+shared Rust toolchains, nested KVM, and Docker for its integration tests.
+Most of it works for any project, though. It was built over many iterations
+and benchmarks to balance performance, security, and convenience.
+
 ```text
 agent-vm --agent claude|codex [--dir-ro PATH]... [--dir-rw PATH]... [--ssh]
          [--shell] [AGENT_ARGS...]
@@ -26,6 +31,13 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 
 - The VM uses the host's tools. The NixOS module installs the enabled
   agents. Without it, install them on the host.
+- agent-vm needs these commands in your `PATH`:
+  - the agent: `claude` or `codex`, except with `--shell`, and
+  - optionally `gh`, for the GitHub token, see below.
+
+  The Nix package brings the rest: `cloud-hypervisor`, `virtiofsd`, `passt`,
+  `ssh`, `ssh-keygen`, and `mkfs.ext4`. A build without it, e.g. with
+  `cargo build`, needs them in your `PATH` too.
 - Log in to each agent once inside a VM. The logins are stored in
   `~/.local/share/agent-vm/home/` and shared by all VMs. Your settings,
   skills, and the sessions of the current directory come from the host. This
@@ -38,8 +50,13 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 
 ![Architecture](ARCHITECTURE.svg)
 
-- **Boot:** direct kernel boot of a disk-less NixOS guest. The root file
-  system is a tmpfs, and `/nix/store` comes read-only from the host.
+- **Boot:** direct kernel boot of a NixOS guest. The root file system is a
+  tmpfs, and `/nix/store` comes read-only from the host. The guest's only
+  disk is a scratch disk for large files that don't need to last, such as
+  Docker's images and `/var/tmp`: new for each VM, a sparse, deleted file on
+  the host.
+- **Cloud Hypervisor** runs with its seccomp filter and Landlock: it can
+  only use the system calls and files that it needs for the VM.
 - **Shares:** one unprivileged, sandboxed `virtiofsd` per directory, mounted
   at the same path as on the host. The guest's home directory is
   `~/.local/share/agent-vm/home/`. `/tmp/agent-vm/` is shared by all VMs.
@@ -65,6 +82,9 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 
 - `--debug`, e.g. `claude-vm --debug`, shows SSH details and keeps the VM's
   logs (console, Cloud Hypervisor, virtiofsd, passt) in
-  `$XDG_RUNTIME_DIR/agent-vm/<name>/`.
-- `journalctl --user -t agent-vm` shows every use of the SSH key,
-  refused ones included.
+  `$XDG_RUNTIME_DIR/agent-vm/<name>/`. They stay until you remove them or
+  log out.
+- `journalctl --user -t agent-vm` shows each VM's project and every use of
+  the SSH key, refused ones included.
+- If Cloud Hypervisor stops for a forbidden system call, the journal shows
+  the call.

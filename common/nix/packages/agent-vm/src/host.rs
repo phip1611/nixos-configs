@@ -1,23 +1,28 @@
 //! The `agent-vm` command.
 
 use crate::banner::Banner;
+use crate::run_dir::RunDir;
 use crate::session::{self, Access, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
-use crate::{codex, ports, vsock};
+use crate::{codex, journal, ports, scratch, vsock};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
+use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::IsTerminal;
+use std::io::{self, IsTerminal};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{self, ExitCode};
+use std::thread;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
+use tokio::runtime;
 use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::time::{sleep, timeout};
 
 /// Provided by the NixOS module: a nix-daemon proxy that connects as an
 /// untrusted user.
@@ -32,9 +37,6 @@ const SSH_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 /// have at most 107 bytes. With 24 and `/run/user/<uid>`, the longest path
 /// has at most 80 bytes.
 const MAX_NAME: usize = 24;
-/// Upper limit of the guest's disk for Docker. The file is sparse, so it
-/// only takes the space that the guest uses.
-const DOCKER_DISK_SIZE: u64 = 256 << 30;
 
 /// Runs a coding agent in an isolated microVM.
 ///
@@ -94,22 +96,21 @@ struct Session {
     user: User,
     /// For logs and the run dir.
     name: String,
-    /// Sockets, logs, and SSH keys of this VM. Removed when the VM stops,
-    /// unless --debug.
-    run_dir: PathBuf,
+    /// Sockets, logs, and SSH keys of this VM.
+    run_dir: RunDir,
     /// The directory agent-vm was started in. The session starts there.
     cwd: PathBuf,
     /// The host directories that the guest mounts.
     shares: Vec<Share>,
-    /// The guest's disk for Docker, already deleted. Keeps the file alive
-    /// until the VM stops, see `create_docker_disk()`.
-    docker_disk: File,
+    /// The guest's scratch disk, already deleted. Keeps the file alive until
+    /// the VM stops, see `scratch::create()`.
+    scratch_disk: File,
     /// When agent-vm started, for the banner and the boot time.
     start: Instant,
 }
 
 /// Parses the command line, lowers the priority, and runs the session.
-pub fn main() -> Result<ExitCode> {
+pub(crate) fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
     // The guest's PATH has the host user's tools, see `guest.nix`. Fail
     // before the VM boots.
@@ -117,16 +118,16 @@ pub fn main() -> Result<ExitCode> {
     if !cli.shell && !in_path(agent) {
         bail!("{agent} is not installed on the host, but the VM uses the host's tools");
     }
-    let cwd = std::env::current_dir()?.canonicalize()?;
+    let cwd = env::current_dir()?.canonicalize()?;
     let name = format!(
         "{}-{}",
         project_name(&shares::project_dir(&cwd)),
-        std::process::id()
+        process::id()
     );
     vm::lower_priority()?;
     // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
     // that spawned them, which must live as long as this process.
-    let rt = tokio::runtime::Builder::new_current_thread()
+    let rt = runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     rt.block_on(run(cli, cwd, name))
@@ -138,9 +139,8 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let start = Instant::now();
     let user = current_user()?;
 
-    let data_dir = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| user.home.join(".local/share"));
+    let data_dir =
+        env::var_os("XDG_DATA_HOME").map_or_else(|| user.home.join(".local/share"), PathBuf::from);
     let state_home = data_dir.join("agent-vm/home");
     fs::DirBuilder::new()
         .recursive(true)
@@ -155,17 +155,13 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
         rw_dirs: &cli.rw_dirs,
     };
     let shares = shares::plan(&inputs)?;
-    let cache_dir = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| user.home.join(".cache"));
-    let docker_disk = create_docker_disk(&cache_dir.join("agent-vm"), &name).await?;
+    journal::log(&name, &shares::describe_project(&cwd));
+    let cache_dir =
+        env::var_os("XDG_CACHE_HOME").map_or_else(|| user.home.join(".cache"), PathBuf::from);
+    let scratch_disk = scratch::create(&cache_dir.join("agent-vm"), &name).await?;
 
-    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
-    let run_dir = Path::new(&runtime_dir).join("agent-vm").join(&name);
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&run_dir)?;
+    let runtime_dir = env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
+    let run_dir = RunDir::create(&Path::new(&runtime_dir).join("agent-vm"), &name, cli.debug)?;
     let session = Session {
         cli,
         user,
@@ -173,73 +169,33 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
         run_dir,
         cwd,
         shares,
-        docker_disk,
+        scratch_disk,
         start,
     };
     // Ctrl-C while booting, closing the terminal, or SIGTERM stop the VM,
-    // see `run_vm()`. The cleanup below runs in any case.
+    // see `run_vm()`. Dropping the session cleans up in any case.
     let mut signals = Signals::new()?;
     let result = run_vm(&session, &mut signals).await;
-    if session.cli.debug {
-        eprintln!("agent-vm: logs in {}", session.run_dir.display());
-    } else {
-        let _ = fs::remove_dir_all(&session.run_dir);
-    }
+    log_seccomp_violations(&session);
     result
 }
 
-/// Creates the guest's disk for Docker's images, which can be gigabytes: a
-/// sparse file on the host's disk instead of the guest's RAM.
-///
-/// The file is deleted right after formatting, while it is open. Deleting
-/// only removes its name: the open file stays usable, and the kernel frees
-/// its space once the last file descriptor is closed. These are the one in
-/// `Session` and Cloud Hypervisor's, which opens the file via
-/// `/proc/<pid>/fd/<fd>`. The kernel closes them whenever a process exits,
-/// so the space also comes back after a crash or SIGKILL. Only if agent-vm
-/// dies during the formatting, the file stays.
-async fn create_docker_disk(dir: &Path, name: &str) -> Result<File> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let path = dir.join(format!("{name}-docker.img"));
-    let file = File::options()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .with_context(|| format!("cannot create {}", path.display()))?;
-    let result = format_docker_disk(&file, &path).await;
-    fs::remove_file(&path)?;
-    result?;
-    Ok(file)
-}
-
-/// Formats the Docker disk as ext4 without a journal: the disk is new at
-/// each start and gone after a crash, so there is nothing to recover. With a
-/// journal, mkfs would write 1 GiB at each start.
-async fn format_docker_disk(file: &File, path: &Path) -> Result<()> {
-    file.set_len(DOCKER_DISK_SIZE)?;
-    let status = Command::new("mkfs.ext4")
-        .args(["-q", "-O", "^has_journal"])
-        .arg(path)
-        .status()
-        .await
-        .context("cannot start mkfs.ext4")?;
-    if !status.success() {
-        bail!("mkfs.ext4 failed for the Docker disk: {status}");
+/// Shows the system call that Cloud Hypervisor stopped for, if any, and
+/// logs it to the journal. Its log is in the run dir, which goes away
+/// without `--debug`. The VM must be stopped, so that the log is complete.
+fn log_seccomp_violations(session: &Session) {
+    let log = fs::read_to_string(session.run_dir.join(vm::CH_LOG)).unwrap_or_default();
+    for line in log.lines().filter(|l| l.contains(vm::SECCOMP_VIOLATION)) {
+        eprintln!("agent-vm: Cloud Hypervisor stopped: {line}");
+        journal::log(&session.name, line);
     }
-    Ok(())
 }
 
 /// Writes the guest's config, starts the VM, waits for the guest's sshd, and
 /// runs the session over SSH. Returns the session's exit code.
 async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
-    let run_dir = &session.run_dir;
-    let ssh_key = run_dir.join("ssh_key");
-    let config_dir = run_dir.join("config");
+    let ssh_key = session.run_dir.join("ssh_key");
+    let config_dir = session.run_dir.join("config");
     let hostname = format!(
         "agent-vm-{}",
         project_name(&shares::project_dir(&session.cwd))
@@ -265,14 +221,13 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &config_dir.join("codex-sessions"),
     )?;
 
-    let guest =
-        PathBuf::from(std::env::var_os("AGENT_VM_GUEST").context("AGENT_VM_GUEST is not set")?);
+    let guest = PathBuf::from(env::var_os("AGENT_VM_GUEST").context("AGENT_VM_GUEST is not set")?);
     let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
     let mut filesystems = vec![
         Filesystem {
             tag: "nix-store".into(),
             dir: "/nix/store".into(),
-            socket: run_dir.join("fs-nix-store.sock"),
+            socket: session.run_dir.join("fs-nix-store.sock"),
             readonly: true,
             // Store paths never change.
             cache_fully: true,
@@ -280,27 +235,27 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         Filesystem {
             tag: "config".into(),
             dir: config_dir.clone(),
-            socket: run_dir.join("fs-config.sock"),
+            socket: session.run_dir.join("fs-config.sock"),
             readonly: true,
             cache_fully: false,
         },
     ];
     for (share, tag) in session.shares.iter().zip(tags) {
         filesystems.push(Filesystem {
-            socket: run_dir.join(format!("fs-{tag}.sock")),
+            socket: session.run_dir.join(format!("fs-{tag}.sock")),
             tag,
             dir: share.host.clone(),
             readonly: !share.writable,
             cache_fully: share.rarely_changes,
         });
     }
-    let vsock_path = run_dir.join("vsock.sock");
+    let vsock_path = session.run_dir.join("vsock.sock");
     let plan = Plan {
         name: session.name.clone(),
         vsock: vsock_path.clone(),
-        log_dir: run_dir.clone(),
+        log_dir: session.run_dir.to_path_buf(),
         filesystems,
-        net_socket: run_dir.join("net.sock"),
+        net_socket: session.run_dir.join("net.sock"),
         kernel: guest.join("kernel"),
         initrd: guest.join("initrd"),
         cmdline: format!("{} init={}/init", kernel_params.trim(), guest.display()),
@@ -308,15 +263,11 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         memory_mib: host_memory_mib(),
         uid: session.user.uid,
         gid: session.user.gid,
-        ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+        ssh_auth_sock: env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
         allow_ssh: session.cli.ssh,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
         nix_daemon_socket: PathBuf::from(NIX_DAEMON_SOCKET),
-        docker_disk: PathBuf::from(format!(
-            "/proc/{}/fd/{}",
-            std::process::id(),
-            session.docker_disk.as_raw_fd()
-        )),
+        scratch_disk: session.scratch_disk.as_raw_fd(),
         console_log: session.cli.debug,
     };
 
@@ -335,7 +286,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
     // A signal during boot drops the VM, which kills all its processes.
     let boot = async {
         let mut vm = Vm::start(plan).await?;
-        wait_until_ready(&mut vm, &vsock_path, run_dir, &banner).await?;
+        wait_until_ready(&mut vm, &vsock_path, &session.run_dir, &banner).await?;
         anyhow::Ok(vm)
     };
     let vm = tokio::select! {
@@ -388,7 +339,7 @@ async fn wait_until_ready(
         if Instant::now() > deadline {
             bail!("the VM did not boot in time\n{}", log_tails(run_dir));
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        sleep(Duration::from_millis(10)).await;
     }
 }
 
@@ -415,7 +366,7 @@ async fn run_ssh(
     vsock_path: &Path,
     signals: &mut Signals,
 ) -> Result<ExitCode> {
-    let exe = std::env::current_exe()?;
+    let exe = env::current_exe()?;
     let proxy = format!(
         "ProxyCommand={} __vsock-connect {} {}",
         exe.display(),
@@ -461,7 +412,7 @@ async fn run_ssh(
     ] {
         cmd.args(["-o", opt]);
     }
-    cmd.arg(if std::io::stdin().is_terminal() {
+    cmd.arg(if io::stdin().is_terminal() {
         "-t"
     } else {
         "-T"
@@ -481,7 +432,7 @@ async fn run_ssh(
                 // still its own.
                 unsafe { libc::kill(pid as libc::pid_t, signal) };
             }
-            let _ = tokio::time::timeout(SSH_EXIT_TIMEOUT, ssh.wait()).await;
+            let _ = timeout(SSH_EXIT_TIMEOUT, ssh.wait()).await;
             return Ok(signal_exit(signal));
         }
     };
@@ -541,8 +492,8 @@ fn quote(arg: &OsStr) -> Result<String> {
 fn current_user() -> Result<User> {
     // SAFETY: plain syscalls.
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-    let name = std::env::var("USER").context("USER is not set")?;
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
+    let name = env::var("USER").context("USER is not set")?;
+    let home = env::var_os("HOME").context("HOME is not set")?;
     let home = Path::new(&home).canonicalize()?;
     Ok(User {
         name,
@@ -554,8 +505,8 @@ fn current_user() -> Result<User> {
 
 /// Whether `command` is in the host's PATH.
 fn in_path(command: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(command).is_file()))
+    env::var_os("PATH")
+        .is_some_and(|path| env::split_paths(&path).any(|dir| dir.join(command).is_file()))
 }
 
 /// Shows paths in the home directory as `~/...`.
@@ -569,8 +520,7 @@ fn tilde(path: &Path, home: &Path) -> String {
 /// The name of a directory, usable in host and unit names.
 fn project_name(dir: &Path) -> String {
     dir.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|n| n.to_string_lossy().into_owned())
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' {
@@ -584,7 +534,7 @@ fn project_name(dir: &Path) -> String {
 }
 
 fn host_cpus() -> u32 {
-    std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
+    thread::available_parallelism().map_or(1, |n| n.get() as u32)
 }
 
 /// The host's RAM, rounded down to 128 MiB. The guest doesn't see swap.
