@@ -85,7 +85,9 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   logs (console, Cloud Hypervisor, virtiofsd, passt) in
   `$XDG_RUNTIME_DIR/agent-vm/<name>/`. They stay until you remove them or
   log out.
-- `journalctl --user -t agent-vm` shows each VM's project and every use of
-  the SSH key, refused ones included.
+- `journalctl --user -t agent-vm` shows each VM's project, resources,
+  shares, boot time, and how its session ended. It also shows every use of
+  the SSH key, refused ones included, and host processes of the VM that
+  exited early, e.g. a crashed virtiofsd.
 - If Cloud Hypervisor stops for a forbidden system call, the journal shows
   the call.

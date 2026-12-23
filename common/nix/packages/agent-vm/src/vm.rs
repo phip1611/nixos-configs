@@ -121,9 +121,34 @@ pub(crate) struct Filesystem {
 
 /// A running VM. Its processes die with the host process.
 pub(crate) struct Vm {
-    cloud_hypervisor: Child,
+    /// For the journal.
+    name: String,
+    cloud_hypervisor: Process,
     /// passt and one virtiofsd per share.
-    _helpers: Vec<Child>,
+    helpers: Vec<Process>,
+}
+
+/// A process of the VM, and what the journal calls it.
+struct Process {
+    what: String,
+    child: Child,
+    log: PathBuf,
+}
+
+impl Process {
+    /// Logs it if the process has exited, with the last line of its log.
+    /// Each process runs as long as the VM. Returns whether it exited.
+    fn log_early_exit(&mut self, vm: &str) -> bool {
+        let Ok(Some(status)) = self.child.try_wait() else {
+            return false;
+        };
+        let log = fs::read_to_string(&self.log).unwrap_or_default();
+        let last = log.lines().last().unwrap_or("no output");
+        let msg = format!("{} exited early ({status}): {last}", self.what);
+        eprintln!("agent-vm: {msg}");
+        journal::log(vm, &msg);
+        true
+    }
 }
 
 impl Vm {
@@ -147,19 +172,27 @@ impl Vm {
             wait_for_socket(&fs.socket).await?;
         }
         Ok(Self {
+            name: plan.name.clone(),
             cloud_hypervisor: spawn_cloud_hypervisor(&plan)?,
-            _helpers: helpers,
+            helpers,
         })
     }
 
     /// Returns the exit status if the VM stopped.
     pub(crate) fn try_wait(&mut self) -> Result<Option<ExitStatus>> {
-        Ok(self.cloud_hypervisor.try_wait()?)
+        Ok(self.cloud_hypervisor.child.try_wait()?)
     }
 
-    /// Stops the VM. virtiofsd and passt exit with it.
+    /// Stops the VM. virtiofsd and passt exit with it. Logs the processes
+    /// that exited before, e.g. because they crashed.
     pub(crate) async fn stop(mut self) {
-        let _ = self.cloud_hypervisor.kill().await;
+        // The helpers also exit when Cloud Hypervisor does.
+        if !self.cloud_hypervisor.log_early_exit(&self.name) {
+            for process in &mut self.helpers {
+                process.log_early_exit(&self.name);
+            }
+        }
+        let _ = self.cloud_hypervisor.child.kill().await;
     }
 }
 
@@ -197,7 +230,7 @@ const HOST_DNS: &str = "127.0.0.53";
 
 /// The VM's network: like the host's, but without access to the host's
 /// loopback services (`--no-map-gw`), except for DNS.
-fn spawn_passt(plan: &Plan) -> Result<Child> {
+fn spawn_passt(plan: &Plan) -> Result<Process> {
     let mut cmd = Command::new("passt");
     cmd.args(["--vhost-user", "--foreground", "--quiet", "--one-off"])
         .arg("--no-map-gw")
@@ -211,7 +244,7 @@ fn spawn_passt(plan: &Plan) -> Result<Child> {
         ])
         .arg("--socket")
         .arg(&plan.net_socket);
-    spawn(cmd, &plan.log_dir.join("passt.log"))
+    spawn(cmd, "passt", &plan.log_dir.join("passt.log"))
 }
 
 /// Starts an unprivileged, sandboxed virtiofsd for one share.
@@ -224,7 +257,7 @@ fn spawn_passt(plan: &Plan) -> Result<Child> {
 /// shows them as root in the guest instead (`--translate-uid`,
 /// `--translate-gid`): almost all of them belong to root, e.g. everything in
 /// /nix/store, and tools like ssh reject config files owned by nobody.
-fn spawn_virtiofsd(plan: &Plan, fs: &Filesystem) -> Result<Child> {
+fn spawn_virtiofsd(plan: &Plan, fs: &Filesystem) -> Result<Process> {
     let mut cmd = Command::new("virtiofsd");
     cmd.arg("--shared-dir")
         .arg(&fs.dir)
@@ -248,11 +281,11 @@ fn spawn_virtiofsd(plan: &Plan, fs: &Filesystem) -> Result<Child> {
         cmd.arg("--readonly");
     }
     let log = plan.log_dir.join(format!("virtiofsd-{}.log", fs.tag));
-    spawn(cmd, &log)
+    spawn(cmd, &format!("virtiofsd of {}", fs.dir.display()), &log)
 }
 
 /// Starts Cloud Hypervisor: direct kernel boot, with all devices.
-fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
+fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Process> {
     let mut cmd = Command::new("cloud-hypervisor");
     // Restricts Cloud Hypervisor to the paths in its configuration, and to
     // the system calls that each of its threads needs. A forbidden system
@@ -314,15 +347,15 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
             Ok(())
         });
     }
-    spawn(cmd, &plan.log_dir.join(CH_LOG))
+    spawn(cmd, "Cloud Hypervisor", &plan.log_dir.join(CH_LOG))
 }
 
-/// Spawns a child that dies with this process.
-fn spawn(mut cmd: Command, log: &Path) -> Result<Child> {
-    let log = File::create(log)?;
+/// Spawns a child that dies with this process. Its output goes to `log`.
+fn spawn(mut cmd: Command, what: &str, log: &Path) -> Result<Process> {
+    let file = File::create(log)?;
     cmd.stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
+        .stdout(file.try_clone()?)
+        .stderr(file)
         .kill_on_drop(true);
     // SAFETY: prctl() is async-signal-safe.
     unsafe {
@@ -334,8 +367,14 @@ fn spawn(mut cmd: Command, log: &Path) -> Result<Child> {
         });
     }
     let program = cmd.as_std().get_program().to_owned();
-    cmd.spawn()
-        .with_context(|| format!("cannot start {}", program.to_string_lossy()))
+    let child = cmd
+        .spawn()
+        .with_context(|| format!("cannot start {}", program.to_string_lossy()))?;
+    Ok(Process {
+        what: what.to_owned(),
+        child,
+        log: log.to_owned(),
+    })
 }
 
 /// Waits until a helper created its socket.

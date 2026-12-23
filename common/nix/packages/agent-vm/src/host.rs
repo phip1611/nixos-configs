@@ -183,6 +183,12 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let mut signals = Signals::new()?;
     let result = run_vm(&session, &mut signals).await;
     log_seccomp_violations(&session);
+    if let Err(e) = &result {
+        // Only the first line: boot errors append the logs' tails.
+        let error = format!("{e:#}");
+        let first = error.lines().next().unwrap_or_default();
+        journal::log(&session.name, &format!("failed: {first}"));
+    }
     result
 }
 
@@ -274,6 +280,15 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         console_log: session.cli.debug,
     };
 
+    journal::log(
+        &session.name,
+        &format!(
+            "starting: {} vCPUs, {} MiB, shares: {}",
+            plan.vcpus,
+            plan.memory_mib,
+            describe_shares(session)
+        ),
+    );
     let banner = Banner::new(
         session.start,
         format!("{} CPUs · {} GiB", plan.vcpus, plan.memory_mib / 1024),
@@ -296,13 +311,16 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         vm = boot => vm,
         signal = signals.recv() => {
             banner.clear();
+            journal::log(&session.name, &format!("signal {signal} during boot"));
             return Ok(signal_exit(signal));
         }
     };
     let vm = vm.inspect_err(|_| banner.clear())?;
     banner.ready(&summary(session, &writable));
+    let ready = format!("ready after {:.2?}", session.start.elapsed());
+    journal::log(&session.name, &ready);
     if session.cli.debug {
-        eprintln!("agent-vm: ready after {:?}", session.start.elapsed());
+        eprintln!("agent-vm: {ready}");
     }
     let result = run_ssh(session, &ssh_key, &vsock_path, signals).await;
     vm.stop().await;
@@ -436,13 +454,39 @@ async fn run_ssh(
                 unsafe { libc::kill(pid as libc::pid_t, signal) };
             }
             let _ = timeout(SSH_EXIT_TIMEOUT, ssh.wait()).await;
+            log_end(session, &format!("signal {signal}"));
             return Ok(signal_exit(signal));
         }
     };
+    log_end(session, &status.to_string());
     Ok(match status.code() {
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         None => signal_exit(status.signal().unwrap_or(0)),
     })
+}
+
+/// Logs how and when the session ended.
+fn log_end(session: &Session, how: &str) {
+    let msg = format!("ended after {:.1?}: {how}", session.start.elapsed());
+    journal::log(&session.name, &msg);
+}
+
+/// The shares for the journal, e.g. `~/project rw, ~/.rustup ro`.
+fn describe_shares(session: &Session) -> String {
+    let home = &session.user.home;
+    let shares: Vec<_> = session
+        .shares
+        .iter()
+        .map(|sh| {
+            let mut out = tilde(&sh.host, home);
+            if sh.guest != sh.host {
+                out.push_str(&format!(" at {}", sh.guest.display()));
+            }
+            out.push_str(if sh.writable { " rw" } else { " ro" });
+            out
+        })
+        .collect();
+    shares.join(", ")
 }
 
 /// The shell's exit code for a process killed by `signal`.
