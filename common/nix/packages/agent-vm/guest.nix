@@ -263,6 +263,11 @@ in
 
   # Like on the host: builds and file watchers need many open files.
   systemd.settings.Manager.DefaultLimitNOFILE = "524288";
+  # systemd holds back all mount jobs (e.g. /run/wrappers for sudo) while it
+  # rate limits reading the mount table, by default after 5 changes in 1 s.
+  # The setup's shares and the scratch disk reach that at every boot, which
+  # delayed the session by up to a second.
+  systemd.managerEnvironment.SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST = "50";
   # The guest caches files it reads, including those from virtiofs. With all
   # host RAM, it never runs short of memory and keeps the cache forever, so
   # free page reporting can't return it to the host. Drop it while the VM is
