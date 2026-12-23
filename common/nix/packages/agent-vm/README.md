@@ -10,8 +10,8 @@ Most of it works for any project, though. It was built over many iterations
 and benchmarks to balance performance, security, and convenience.
 
 ```text
-agent-vm --agent claude|codex [--dir-ro PATH]... [--dir-rw PATH]... [--ssh]
-         [--shell] [AGENT_ARGS...]
+agent-vm --agent claude|codex [--dir-ro PATH]... [--dir-rw PATH]...
+         [--ssh-hosts] [--shell] [AGENT_ARGS...]
 ```
 
 The current directory (or its Git repository) is shared read-write. All other
@@ -68,9 +68,9 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 - **Network:** passt gives the guest the host's network, except for the
   host's loopback services. DNS goes to the host's resolver.
 - **SSH key and Nix:** proxies on the host forward signature requests to the
-  host's ssh-agent and builds to the host's nix-daemon. Without `--ssh`, the
-  ssh-agent proxy only allows Git signatures, and Git in the guest uses
-  HTTPS for GitHub.
+  host's ssh-agent and builds to the host's nix-daemon. Without
+  `--ssh-hosts`, the ssh-agent proxy only allows Git signatures and logins
+  as `git`, e.g. `git push` via SSH.
 - **VMs:** the guest has `/dev/kvm`, so the agent can run VMs nested in its
   VM, also in containers.
 - **Resources:** the VM runs at the lowest CPU priority, and the kernel kills

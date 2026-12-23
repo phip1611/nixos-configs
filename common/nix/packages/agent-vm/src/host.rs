@@ -2,7 +2,7 @@
 
 use crate::banner::Banner;
 use crate::run_dir::RunDir;
-use crate::session::{self, Access, User};
+use crate::session::{self, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{codex, journal, ports, scratch, vsock};
@@ -54,10 +54,11 @@ struct Cli {
     /// Also share PATH read-write. Can be repeated.
     #[arg(long = "dir-rw", value_name = "PATH")]
     rw_dirs: Vec<PathBuf>,
-    /// Allow SSH logins with the host's ssh-agent, e.g. `git push` via SSH.
-    /// Without it, the agent only signs Git commits and tags.
+    /// Allow all SSH logins with the host's ssh-agent, e.g. `ssh HOST`.
+    /// Without it, it only signs Git commits and tags, and logins as `git`,
+    /// e.g. `git push` via SSH.
     #[arg(long)]
-    ssh: bool,
+    ssh_hosts: bool,
     /// Start a shell instead of the agent. ARGS are run as a command instead.
     #[arg(long)]
     shell: bool,
@@ -216,9 +217,6 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &shares::project_key(&session.cwd).unwrap_or_default(),
         &session.shares,
         &ssh_key,
-        &Access {
-            ssh: session.cli.ssh,
-        },
     )?;
     codex::copy_sessions(
         &session.user.home,
@@ -269,7 +267,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         uid: session.user.uid,
         gid: session.user.gid,
         ssh_auth_sock: env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
-        allow_ssh: session.cli.ssh,
+        allow_all_ssh: session.cli.ssh_hosts,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
         nix_daemon_socket: PathBuf::from(NIX_DAEMON_SOCKET),
         scratch_disk: session.scratch_disk.as_raw_fd(),
@@ -311,12 +309,12 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
     result
 }
 
-/// The ready line's summary: writable directories, and whether SSH logins
-/// are allowed.
+/// The ready line's summary: writable directories, and whether all SSH
+/// logins are allowed.
 fn summary(session: &Session, writable: &[String]) -> String {
     let mut out = format!("writable: {}", writable.join(", "));
-    if session.cli.ssh {
-        out.push_str(" · SSH logins");
+    if session.cli.ssh_hosts {
+        out.push_str(" · all SSH logins");
     }
     out
 }

@@ -90,8 +90,8 @@ pub(crate) struct Plan {
     pub gid: u32,
     /// The host's ssh-agent. None if it has none.
     pub ssh_auth_sock: Option<PathBuf>,
-    /// Allow SSH logins and all signatures, not only Git signatures.
-    pub allow_ssh: bool,
+    /// Allow all SSH logins and signatures, not only those for Git.
+    pub allow_all_ssh: bool,
     /// The user's `known_hosts`, to log which host a login is for.
     pub known_hosts: PathBuf,
     /// The nix-daemon proxy of the NixOS module.
@@ -167,7 +167,7 @@ impl Vm {
 fn serve_ssh_agent(plan: &Plan, upstream: PathBuf) -> Result<()> {
     let listener = UnixListener::bind(vsock::listener_path(&plan.vsock, ports::SSH_AGENT))?;
     let (name, known_hosts) = (plan.name.clone(), Arc::new(plan.known_hosts.clone()));
-    let allow_ssh = plan.allow_ssh;
+    let allow_all = plan.allow_all_ssh;
     let upstream = Arc::new(upstream);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -178,7 +178,7 @@ fn serve_ssh_agent(plan: &Plan, upstream: PathBuf) -> Result<()> {
             );
             tokio::spawn(async move {
                 if let Err(e) =
-                    agent::handle(name.clone(), stream, &upstream, &known_hosts, allow_ssh).await
+                    agent::handle(name.clone(), stream, &upstream, &known_hosts, allow_all).await
                 {
                     journal::log(&name, &format!("ssh-agent: {e:#}"));
                 }
