@@ -31,6 +31,13 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 
 - The VM uses the host's tools. The NixOS module installs the enabled
   agents. Without it, install them on the host.
+- agent-vm needs these commands in your `PATH`:
+  - the agent: `claude` or `codex`, except with `--shell`, and
+  - optionally `gh`, for the GitHub token, see below.
+
+  The Nix package brings the rest: `cloud-hypervisor`, `virtiofsd`, `passt`,
+  `ssh`, `ssh-keygen`, and `mkfs.ext4`. A build without it, e.g. with
+  `cargo build`, needs them in your `PATH` too.
 - Log in to each agent once inside a VM. The logins are stored in
   `~/.local/share/agent-vm/home/` and shared by all VMs. Your settings,
   skills, and the sessions of the current directory come from the host. This
