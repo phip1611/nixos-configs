@@ -68,6 +68,7 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 
 - `--debug`, e.g. `claude-vm --debug`, shows SSH details and keeps the VM's
   logs (console, Cloud Hypervisor, virtiofsd, passt) in
-  `$XDG_RUNTIME_DIR/agent-vm/<name>/`.
+  `$XDG_RUNTIME_DIR/agent-vm/<name>/`. They stay until you remove them or
+  log out.
 - `journalctl --user -t agent-vm` shows every use of the SSH key,
   refused ones included.

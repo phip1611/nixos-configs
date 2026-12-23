@@ -1,5 +1,6 @@
 //! The guest's scratch disk.
 
+use crate::{journal, run_dir};
 use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -9,6 +10,8 @@ use tokio::process::Command;
 /// Upper limit of the guest's scratch disk. The file is sparse, so it only
 /// takes the space that the guest uses.
 const SIZE: u64 = 256 << 30;
+/// The end of a scratch disk's file name, after the VM's name.
+const SUFFIX: &str = "-scratch.img";
 
 /// Creates the scratch disk for large files that don't need to last, e.g.
 /// Docker's images, which can be gigabytes: a sparse file on the host's
@@ -20,13 +23,18 @@ const SIZE: u64 = 256 << 30;
 /// `Session` and Cloud Hypervisor's, which opens the file via
 /// `/proc/<pid>/fd/<fd>`. The kernel closes them whenever a process exits,
 /// so the space also comes back after a crash or SIGKILL. Only if agent-vm
-/// dies during the formatting, the file stays.
+/// dies during the formatting, the file stays: the next start removes it.
 pub(crate) async fn create(dir: &Path, name: &str) -> Result<File> {
+    for path in run_dir::leftovers(dir, SUFFIX) {
+        if fs::remove_file(&path).is_ok() {
+            journal::log(name, &format!("removed the leftover {}", path.display()));
+        }
+    }
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    let path = dir.join(format!("{name}-scratch.img"));
+    let path = dir.join(format!("{name}{SUFFIX}"));
     let file = File::options()
         .read(true)
         .write(true)

@@ -1,6 +1,7 @@
 //! The `agent-vm` command.
 
 use crate::banner::Banner;
+use crate::run_dir::RunDir;
 use crate::session::{self, Access, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
@@ -95,9 +96,8 @@ struct Session {
     user: User,
     /// For logs and the run dir.
     name: String,
-    /// Sockets, logs, and SSH keys of this VM. Removed when the VM stops,
-    /// unless --debug.
-    run_dir: PathBuf,
+    /// Sockets, logs, and SSH keys of this VM.
+    run_dir: RunDir,
     /// The directory agent-vm was started in. The session starts there.
     cwd: PathBuf,
     /// The host directories that the guest mounts.
@@ -160,11 +160,7 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let scratch_disk = scratch::create(&cache_dir.join("agent-vm"), &name).await?;
 
     let runtime_dir = env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
-    let run_dir = Path::new(&runtime_dir).join("agent-vm").join(&name);
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&run_dir)?;
+    let run_dir = RunDir::create(&Path::new(&runtime_dir).join("agent-vm"), &name, cli.debug)?;
     let session = Session {
         cli,
         user,
@@ -176,23 +172,16 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
         start,
     };
     // Ctrl-C while booting, closing the terminal, or SIGTERM stop the VM,
-    // see `run_vm()`. The cleanup below runs in any case.
+    // see `run_vm()`. Dropping the session cleans up in any case.
     let mut signals = Signals::new()?;
-    let result = run_vm(&session, &mut signals).await;
-    if session.cli.debug {
-        eprintln!("agent-vm: logs in {}", session.run_dir.display());
-    } else {
-        let _ = fs::remove_dir_all(&session.run_dir);
-    }
-    result
+    run_vm(&session, &mut signals).await
 }
 
 /// Writes the guest's config, starts the VM, waits for the guest's sshd, and
 /// runs the session over SSH. Returns the session's exit code.
 async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
-    let run_dir = &session.run_dir;
-    let ssh_key = run_dir.join("ssh_key");
-    let config_dir = run_dir.join("config");
+    let ssh_key = session.run_dir.join("ssh_key");
+    let config_dir = session.run_dir.join("config");
     let hostname = format!(
         "agent-vm-{}",
         project_name(&shares::project_dir(&session.cwd))
@@ -224,7 +213,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         Filesystem {
             tag: "nix-store".into(),
             dir: "/nix/store".into(),
-            socket: run_dir.join("fs-nix-store.sock"),
+            socket: session.run_dir.join("fs-nix-store.sock"),
             readonly: true,
             // Store paths never change.
             cache_fully: true,
@@ -232,27 +221,27 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         Filesystem {
             tag: "config".into(),
             dir: config_dir.clone(),
-            socket: run_dir.join("fs-config.sock"),
+            socket: session.run_dir.join("fs-config.sock"),
             readonly: true,
             cache_fully: false,
         },
     ];
     for (share, tag) in session.shares.iter().zip(tags) {
         filesystems.push(Filesystem {
-            socket: run_dir.join(format!("fs-{tag}.sock")),
+            socket: session.run_dir.join(format!("fs-{tag}.sock")),
             tag,
             dir: share.host.clone(),
             readonly: !share.writable,
             cache_fully: share.rarely_changes,
         });
     }
-    let vsock_path = run_dir.join("vsock.sock");
+    let vsock_path = session.run_dir.join("vsock.sock");
     let plan = Plan {
         name: session.name.clone(),
         vsock: vsock_path.clone(),
-        log_dir: run_dir.clone(),
+        log_dir: session.run_dir.to_path_buf(),
         filesystems,
-        net_socket: run_dir.join("net.sock"),
+        net_socket: session.run_dir.join("net.sock"),
         kernel: guest.join("kernel"),
         initrd: guest.join("initrd"),
         cmdline: format!("{} init={}/init", kernel_params.trim(), guest.display()),
@@ -287,7 +276,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
     // A signal during boot drops the VM, which kills all its processes.
     let boot = async {
         let mut vm = Vm::start(plan).await?;
-        wait_until_ready(&mut vm, &vsock_path, run_dir, &banner).await?;
+        wait_until_ready(&mut vm, &vsock_path, &session.run_dir, &banner).await?;
         anyhow::Ok(vm)
     };
     let vm = tokio::select! {
