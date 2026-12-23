@@ -335,9 +335,9 @@ in
   # A disk from the host for large files that don't need to last, so that
   # they don't take the guest's RAM: Docker's images and containers, which
   # can be gigabytes, and /var/tmp. Not virtiofs: overlayfs can't use it as
-  # upper layer. The host formats the disk at each start, see
-  # `create_scratch_disk()` in `src/host.rs`. More directories can become
-  # bind mounts of it, like the ones below.
+  # upper layer. The host formats the disk at each start, see `create()` in
+  # `src/scratch.rs`. More directories can become bind mounts of it, like
+  # the ones below.
   fileSystems."/scratch" = {
     device = "/dev/disk/by-id/virtio-scratch";
     fsType = "ext4";
