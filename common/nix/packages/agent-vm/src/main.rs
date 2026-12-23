@@ -30,6 +30,7 @@ mod shares;
 mod vm;
 mod vsock;
 
+use std::env;
 use std::process::ExitCode;
 
 /// Entry point for all roles of the binary: the `agent-vm` command and its
@@ -43,7 +44,7 @@ use std::process::ExitCode;
 /// The helper needs no extra package: agent-vm passes its own path to ssh.
 /// Errors of both roles end up here.
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let args: Vec<_> = env::args_os().skip(1).collect();
     let result = match args.first().and_then(|a| a.to_str()) {
         Some("__vsock-connect") => vsock::connect_main(&args[1..]),
         _ => host::main(),

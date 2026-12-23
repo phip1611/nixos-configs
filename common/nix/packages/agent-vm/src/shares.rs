@@ -2,12 +2,12 @@
 
 use anyhow::{Context, Result, bail};
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 /// Shared with all VMs at the same path, for worktrees and file exchange.
-pub const SHARED_TMP: &str = "/tmp/agent-vm";
+pub(crate) const SHARED_TMP: &str = "/tmp/agent-vm";
 /// Where the host's `~/.cargo/bin` appears in the guest. Must match
 /// `guest.nix`.
 const HOST_CARGO_BIN: &str = "/run/agent-vm/host-cargo-bin";
@@ -17,7 +17,7 @@ const HOST_SESSIONS: &str = "/run/agent-vm/host-sessions";
 
 /// A host directory that the guest mounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Share {
+pub(crate) struct Share {
     /// The directory on the host.
     pub host: PathBuf,
     /// The mount point in the guest. Mostly the same path as on the host.
@@ -42,7 +42,7 @@ impl Share {
 }
 
 /// What `plan()` derives the shares from.
-pub struct Inputs<'a> {
+pub(crate) struct Inputs<'a> {
     /// The user's home directory on the host.
     pub home: &'a Path,
     /// The host directory behind the guest's home directory. It keeps
@@ -57,7 +57,7 @@ pub struct Inputs<'a> {
 }
 
 /// Returns all shares, parents before children.
-pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
+pub(crate) fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
     let Inputs {
         home,
         state_home,
@@ -195,7 +195,7 @@ pub fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
 /// Claude Code's directory name for a project in `~/.claude/projects`: the
 /// absolute path with every character except ASCII letters and digits
 /// replaced by `-`.
-pub fn project_key(cwd: &Path) -> String {
+pub(crate) fn project_key(cwd: &Path) -> String {
     cwd.to_string_lossy()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -221,7 +221,7 @@ fn shared_tmp() -> Result<PathBuf> {
     let path = PathBuf::from(SHARED_TMP);
     match fs::DirBuilder::new().mode(0o700).create(&path) {
         Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e).context("cannot create /tmp/agent-vm"),
     }
     let meta = fs::symlink_metadata(&path)?;
@@ -234,7 +234,7 @@ fn shared_tmp() -> Result<PathBuf> {
 }
 
 /// The current project: the Git repository that contains `cwd`, or `cwd`.
-pub fn project_dir(cwd: &Path) -> PathBuf {
+pub(crate) fn project_dir(cwd: &Path) -> PathBuf {
     find_repo(cwd).map_or_else(|| cwd.to_owned(), |repo| repo.root)
 }
 
@@ -266,7 +266,7 @@ fn find_repo(dir: &Path) -> Option<Repo> {
             let common_dir = worktree_common_dir(&dot_git);
             return Some(Repo {
                 root: root.to_owned(),
-                worktrees: common_dir.as_deref().map(worktrees).unwrap_or_default(),
+                worktrees: common_dir.as_deref().map_or_default(worktrees),
                 common_dir,
             });
         }
@@ -343,14 +343,14 @@ fn read_small(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{env, process};
 
     /// A directory for one test, removed at the end.
     struct TempDir(PathBuf);
 
     impl TempDir {
         fn new(name: &str) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("agent-vm-test-{name}-{}", std::process::id()));
+            let path = env::temp_dir().join(format!("agent-vm-test-{name}-{}", process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).expect("the temp dir should be writable");
             Self(path.canonicalize().expect("the new dir should exist"))
@@ -372,13 +372,13 @@ mod tests {
 
     /// Runs `git` in `dir`, without the user's or the system's config.
     fn git(dir: &Path, args: &[&str]) {
-        let status = std::process::Command::new("git")
+        let status = process::Command::new("git")
             .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
             .args(args)
             .current_dir(dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .stdout(std::process::Stdio::null())
+            .stdout(process::Stdio::null())
             .status()
             .expect("git should be installed");
         assert!(status.success(), "git {args:?} should succeed");
