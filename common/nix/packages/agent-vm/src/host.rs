@@ -16,7 +16,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, ExitCode};
+use std::process::{self, ExitCode, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
@@ -24,9 +24,15 @@ use tokio::runtime;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::time::{sleep, timeout};
 
-/// Provided by the NixOS module: a nix-daemon proxy that connects as an
-/// untrusted user.
-const NIX_DAEMON_SOCKET: &str = "/run/agent-vm/nix-daemon.socket";
+/// The nix-daemon proxy of the NixOS module. The nix-daemon decides per
+/// connection whether it trusts the client, by the user ID of the process
+/// that connects. The proxy connects as its own user, which isn't in
+/// `trusted-users`, so the guest is always untrusted.
+const NIX_DAEMON_PROXY: &str = "/run/agent-vm/nix-daemon.socket";
+/// The host's nix-daemon. Cloud Hypervisor connects to it for the guest, as
+/// the user who runs agent-vm, so the guest is as trusted as this user. See
+/// `nix_daemon()`.
+const HOST_NIX_DAEMON: &str = "/nix/var/nix/daemon-socket/socket";
 /// How long the guest may take until its sshd accepts connections.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long ssh may take to end after a forwarded signal, before agent-vm
@@ -212,9 +218,9 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         "agent-vm-{}",
         project_name(&shares::project_dir(&session.cwd))
     );
-    // Without the proxy, Nix in the VM fails with an unclear connection error.
-    if !Path::new(NIX_DAEMON_SOCKET).exists() {
-        bail!("{NIX_DAEMON_SOCKET} is missing: enable the NixOS module of agent-vm");
+    let nix_daemon = nix_daemon().await;
+    if let Err(reason) = &nix_daemon {
+        eprintln!("agent-vm: no Nix in the VM: {reason}");
     }
     let tags = session::write(
         &config_dir,
@@ -223,6 +229,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &shares::project_key(&session.cwd).unwrap_or_default(),
         &session.shares,
         &ssh_key,
+        nix_daemon.is_ok(),
     )?;
     codex::copy_sessions(
         &session.user.home,
@@ -275,7 +282,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         ssh_auth_sock: env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
         allow_all_ssh: session.cli.ssh_hosts,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
-        nix_daemon_socket: PathBuf::from(NIX_DAEMON_SOCKET),
+        nix_daemon_socket: nix_daemon.as_ref().ok().map(PathBuf::from),
         scratch_disk: session.scratch_disk.as_raw_fd(),
         console_log: session.cli.debug,
     };
@@ -283,9 +290,13 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
     journal::log(
         &session.name,
         &format!(
-            "starting: {} vCPUs, {} MiB, shares: {}",
+            "starting: {} vCPUs, {} MiB, Nix: {}, shares: {}",
             plan.vcpus,
             plan.memory_mib,
+            match &nix_daemon {
+                Ok(socket) => socket,
+                Err(_) => "none",
+            },
             describe_shares(session)
         ),
     );
@@ -465,6 +476,47 @@ async fn run_ssh(
     })
 }
 
+/// The nix-daemon socket for the guest, or why it gets none.
+///
+/// A trusted user can change what the host runs, e.g. by importing unsigned
+/// store paths or by turning off the build sandbox. So the guest must always
+/// be untrusted: via the proxy, or via the host's daemon if it doesn't trust
+/// the user. The daemon itself answers that, which also covers groups in
+/// `trusted-users`.
+async fn nix_daemon() -> Result<&'static str, &'static str> {
+    if Path::new(NIX_DAEMON_PROXY).exists() {
+        return Ok(NIX_DAEMON_PROXY);
+    }
+    if !Path::new(HOST_NIX_DAEMON).exists() {
+        return Err("the host has no nix-daemon");
+    }
+    let output = Command::new("nix")
+        .args(["--extra-experimental-features", "nix-command"])
+        .args(["store", "info", "--json", "--store"])
+        .arg(format!("unix://{HOST_NIX_DAEMON}"))
+        .stderr(Stdio::null())
+        .output()
+        .await;
+    match output {
+        Ok(out) if out.status.success() && reports_untrusted(&out.stdout) => Ok(HOST_NIX_DAEMON),
+        Ok(out) if out.status.success() => Err(
+            "the nix-daemon trusts you, and the nix-daemon proxy of agent-vm's NixOS module is \
+             missing",
+        ),
+        _ => Err("`nix store info` failed"),
+    }
+}
+
+/// Whether the JSON of `nix store info --json` says that the daemon doesn't
+/// trust the user. Anything else, e.g. a format change, counts as trusted.
+fn reports_untrusted(json: &[u8]) -> bool {
+    let json: String = String::from_utf8_lossy(json)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    json.contains(r#""trusted":false"#)
+}
+
 /// Logs how and when the session ended.
 fn log_end(session: &Session, how: &str) {
     let msg = format!("ended after {:.1?}: {how}", session.start.elapsed());
@@ -612,6 +664,15 @@ mod tests {
                        MemFree:         8123456 kB\n\
                        MemAvailable:   20123456 kB\n";
         assert_eq!(memory_mib(meminfo), 31_872);
+    }
+
+    #[test]
+    fn only_untrusted_is_untrusted() {
+        assert!(reports_untrusted(br#"{"trusted":false,"url":"daemon"}"#));
+        assert!(reports_untrusted(b"{\"trusted\": false}\n"));
+        assert!(!reports_untrusted(br#"{"trusted":true,"url":"daemon"}"#));
+        assert!(!reports_untrusted(br#"{"url":"local"}"#));
+        assert!(!reports_untrusted(b""));
     }
 
     #[test]

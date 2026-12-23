@@ -31,5 +31,8 @@ instructions. Where they differ, these rules win:
 - Your global settings (`~/.claude/settings.json`, `~/.codex/config.toml`)
   are a copy of the host's, made at each start. Changes to them are lost
   when the VM stops. Ask the user to change them on the host.
+- Nix uses the host's nix-daemon. If `/nix/var/nix/daemon-socket/socket`
+  doesn't exist, this VM has no Nix. Tell the user instead of working around
+  it.
 - Missing Rust toolchains cannot be installed here. Ask the user to install
   them on the host.

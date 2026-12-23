@@ -29,7 +29,7 @@ What a manipulated agent can do, compared to the same agent on the host:
 |--------------------------------------------------|----------------------|---------------------------------------------------|
 | Read keys, keyrings, browser data, mail          | yes                  | no                                                |
 | Steal the private SSH key                        | yes                  | no: signatures only, each logged                  |
-| Become root via Nix `trusted-users`              | yes                  | no: untrusted nix-daemon proxy                    |
+| Become root via Nix `trusted-users`              | yes                  | no: always untrusted, else no Nix                 |
 | Run programs on the host                         | yes                  | only sandboxed: Nix builds                        |
 | Keylogging, clipboard, desktop D-Bus             | yes                  | no                                                |
 | Persist on the host (shell rc, units, hooks)     | yes                  | only via the project, see below                   |
@@ -50,7 +50,7 @@ What a manipulated agent can do, compared to the same agent on the host:
 | virtiofs        | The agents' settings, skills, cwd sessions | Read-only. The guest copies them into its state              |
 | virtio-blk      | An empty scratch disk: Docker, `/var/tmp`  | New for each VM: a deleted file in `~/.cache/agent-vm/`      |
 | ssh-agent       | Signatures with your SSH key               | Never the key. Git only, unless `--ssh-hosts`. Logged        |
-| nix-daemon      | Builds on the host                         | As an untrusted user: no unsigned imports                    |
+| nix-daemon      | Builds on the host                         | Only as an untrusted user: no unsigned imports               |
 | Network         | The host's network (passt)                 | Not the host's loopback services                             |
 | `gh`            | The `gh` login's token, or a dedicated one | All rights of the token. Not the rest of `~/.config/gh`      |
 

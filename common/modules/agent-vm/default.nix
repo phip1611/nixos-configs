@@ -22,7 +22,7 @@ let
     linuxPackages_latest = pkgs.pkgsUnstable.linuxPackages_latest;
   };
 
-  # Must match `NIX_DAEMON_SOCKET` in the package.
+  # Must match `NIX_DAEMON_PROXY` in the package.
   nixDaemonSocket = "/run/agent-vm/nix-daemon.socket";
 
   # Adds the default directories that exist for the current user.

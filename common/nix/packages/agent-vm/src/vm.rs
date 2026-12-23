@@ -94,8 +94,8 @@ pub(crate) struct Plan {
     pub allow_all_ssh: bool,
     /// The user's `known_hosts`, to log which host a login is for.
     pub known_hosts: PathBuf,
-    /// The nix-daemon proxy of the NixOS module.
-    pub nix_daemon_socket: PathBuf,
+    /// The nix-daemon socket for the guest. None if it gets no Nix.
+    pub nix_daemon_socket: Option<PathBuf>,
     /// The guest's empty disk for large files that don't need to last, a
     /// deleted file. Cloud Hypervisor inherits it.
     pub scratch_disk: RawFd,
@@ -158,10 +158,9 @@ impl Vm {
         if let Some(upstream) = &plan.ssh_auth_sock {
             serve_ssh_agent(&plan, upstream.clone())?;
         }
-        symlink(
-            &plan.nix_daemon_socket,
-            vsock::listener_path(&plan.vsock, ports::NIX_DAEMON),
-        )?;
+        if let Some(socket) = &plan.nix_daemon_socket {
+            symlink(socket, vsock::listener_path(&plan.vsock, ports::NIX_DAEMON))?;
+        }
 
         let mut helpers = vec![spawn_passt(&plan)?];
         for fs in &plan.filesystems {
