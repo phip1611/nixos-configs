@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::io::{self, Read};
+use std::iter;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,8 @@ const HOST_CARGO_BIN: &str = "/run/agent-vm/host-cargo-bin";
 /// Where the host's Claude sessions of the current directory appear in the
 /// guest. `guest-setup.sh` imports them.
 const HOST_SESSIONS: &str = "/run/agent-vm/host-sessions";
+/// Claude Code shortens longer project keys and appends a hash.
+const MAX_PROJECT_KEY: usize = 200;
 
 /// A host directory that the guest mounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,14 +188,16 @@ pub(crate) fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
             rarely_changes: false,
         });
     }
-    let sessions = home.join(".claude/projects").join(project_key(cwd));
-    if sessions.is_dir() {
-        shares.push(Share {
-            host: sessions,
-            guest: HOST_SESSIONS.into(),
-            writable: false,
-            rarely_changes: false,
-        });
+    if let Some(key) = project_key(cwd) {
+        let sessions = home.join(".claude/projects").join(key);
+        if sessions.is_dir() {
+            shares.push(Share {
+                host: sessions,
+                guest: HOST_SESSIONS.into(),
+                writable: false,
+                rarely_changes: false,
+            });
+        }
     }
 
     // Parents first, so that children are mounted on top of them.
@@ -202,12 +207,22 @@ pub(crate) fn plan(inputs: &Inputs) -> Result<Vec<Share>> {
 
 /// Claude Code's directory name for a project in `~/.claude/projects`: the
 /// absolute path with every character except ASCII letters and digits
-/// replaced by `-`.
-pub(crate) fn project_key(cwd: &Path) -> String {
-    cwd.to_string_lossy()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
+/// replaced by `-`, see "Where transcripts are stored" in
+/// <https://code.claude.com/docs/en/sessions>.
+///
+/// `None` for keys over 200 characters: Claude Code shortens them and
+/// appends a hash that isn't documented.
+pub(crate) fn project_key(cwd: &Path) -> Option<String> {
+    let mut key = String::new();
+    for c in cwd.to_string_lossy().chars() {
+        if c.is_ascii_alphanumeric() {
+            key.push(c);
+        } else {
+            // Claude Code replaces UTF-16 code units, not characters.
+            key.extend(iter::repeat_n('-', c.len_utf16()));
+        }
+    }
+    (key.len() <= MAX_PROJECT_KEY).then_some(key)
 }
 
 /// Adds `dir` unless a share already makes it at least as accessible.
@@ -493,10 +508,16 @@ mod tests {
 
     #[test]
     fn project_key_matches_claude_code() {
+        let key = |path: &str| project_key(Path::new(path));
         assert_eq!(
-            project_key(Path::new("/home/user/my.project-1")),
-            "-home-user-my-project-1"
+            key("/home/user/my.project-1").as_deref(),
+            Some("-home-user-my-project-1")
         );
+        // Characters outside the BMP are two UTF-16 code units.
+        assert_eq!(key("/a\u{1F980}b").as_deref(), Some("-a--b"));
+        let max = format!("/{}", "a".repeat(MAX_PROJECT_KEY - 1));
+        assert_eq!(key(&max).map(|k| k.len()), Some(MAX_PROJECT_KEY));
+        assert_eq!(key(&format!("{max}a")), None);
     }
 
     #[test]

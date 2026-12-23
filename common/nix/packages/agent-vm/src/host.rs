@@ -156,6 +156,11 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     };
     let shares = shares::plan(&inputs)?;
     journal::log(&name, &shares::describe_project(&cwd));
+    if shares::project_key(&cwd).is_none() {
+        let msg = "not importing Claude sessions: the project's path is too long";
+        eprintln!("agent-vm: {msg}");
+        journal::log(&name, msg);
+    }
     let cache_dir =
         env::var_os("XDG_CACHE_HOME").map_or_else(|| user.home.join(".cache"), PathBuf::from);
     let scratch_disk = scratch::create(&cache_dir.join("agent-vm"), &name).await?;
@@ -208,7 +213,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &config_dir,
         &session.user,
         &hostname,
-        &shares::project_key(&session.cwd),
+        &shares::project_key(&session.cwd).unwrap_or_default(),
         &session.shares,
         &ssh_key,
         &Access {
