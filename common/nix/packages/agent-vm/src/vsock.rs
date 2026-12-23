@@ -13,6 +13,7 @@
 use anyhow::{Context, Result, bail};
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
+use std::mem;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -22,14 +23,14 @@ use std::time::Duration;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Path of the host socket for guest connections to `port`.
-pub fn listener_path(vsock: &Path, port: u32) -> PathBuf {
+pub(crate) fn listener_path(vsock: &Path, port: u32) -> PathBuf {
     let mut path = vsock.as_os_str().to_owned();
     path.push(format!("_{port}"));
     path.into()
 }
 
 /// Connects to `port` in the guest.
-pub fn connect(vsock: &Path, port: u32) -> Result<UnixStream> {
+pub(crate) fn connect(vsock: &Path, port: u32) -> Result<UnixStream> {
     let mut stream = UnixStream::connect(vsock)?;
     // Cloud Hypervisor may hold back the reply while the guest boots. The
     // caller must stay responsive, e.g. to its boot timeout.
@@ -62,7 +63,7 @@ pub fn connect(vsock: &Path, port: u32) -> Result<UnixStream> {
 /// ssh can't do the hybrid vsock handshake (`CONNECT`) itself. This command
 /// does it, passes the connected socket to ssh over stdout, and exits. ssh then
 /// uses the socket directly, so no process copies the data in between.
-pub fn connect_main(args: &[OsString]) -> Result<ExitCode> {
+pub(crate) fn connect_main(args: &[OsString]) -> Result<ExitCode> {
     let [socket, port] = args else {
         bail!("usage: __vsock-connect <socket> <port>");
     };
@@ -116,7 +117,7 @@ fn fd_msg(iov: &mut libc::iovec, control: &mut Control, fd: RawFd) -> libc::msgh
     // `CMSG_FIRSTHDR` returns an aligned header in `control` with room for
     // the fd.
     unsafe {
-        let mut msg: libc::msghdr = std::mem::zeroed();
+        let mut msg: libc::msghdr = mem::zeroed();
         msg.msg_iov = iov;
         msg.msg_iovlen = 1;
         msg.msg_control = control.as_mut_ptr().cast();

@@ -7,17 +7,21 @@ use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{codex, ports, vsock};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
+use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::IsTerminal;
+use std::io::{self, IsTerminal};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{self, ExitCode};
+use std::thread;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
+use tokio::runtime;
 use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::time::{sleep, timeout};
 
 /// Provided by the NixOS module: a nix-daemon proxy that connects as an
 /// untrusted user.
@@ -109,7 +113,7 @@ struct Session {
 }
 
 /// Parses the command line, lowers the priority, and runs the session.
-pub fn main() -> Result<ExitCode> {
+pub(crate) fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
     // The guest's PATH has the host user's tools, see `guest.nix`. Fail
     // before the VM boots.
@@ -117,16 +121,16 @@ pub fn main() -> Result<ExitCode> {
     if !cli.shell && !in_path(agent) {
         bail!("{agent} is not installed on the host, but the VM uses the host's tools");
     }
-    let cwd = std::env::current_dir()?.canonicalize()?;
+    let cwd = env::current_dir()?.canonicalize()?;
     let name = format!(
         "{}-{}",
         project_name(&shares::project_dir(&cwd)),
-        std::process::id()
+        process::id()
     );
     vm::lower_priority()?;
     // Single-threaded: PR_SET_PDEATHSIG in children refers to the thread
     // that spawned them, which must live as long as this process.
-    let rt = tokio::runtime::Builder::new_current_thread()
+    let rt = runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     rt.block_on(run(cli, cwd, name))
@@ -138,9 +142,8 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     let start = Instant::now();
     let user = current_user()?;
 
-    let data_dir = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| user.home.join(".local/share"));
+    let data_dir =
+        env::var_os("XDG_DATA_HOME").map_or_else(|| user.home.join(".local/share"), PathBuf::from);
     let state_home = data_dir.join("agent-vm/home");
     fs::DirBuilder::new()
         .recursive(true)
@@ -155,12 +158,11 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
         rw_dirs: &cli.rw_dirs,
     };
     let shares = shares::plan(&inputs)?;
-    let cache_dir = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| user.home.join(".cache"));
+    let cache_dir =
+        env::var_os("XDG_CACHE_HOME").map_or_else(|| user.home.join(".cache"), PathBuf::from);
     let scratch_disk = create_scratch_disk(&cache_dir.join("agent-vm"), &name).await?;
 
-    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
+    let runtime_dir = env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     let run_dir = Path::new(&runtime_dir).join("agent-vm").join(&name);
     fs::DirBuilder::new()
         .recursive(true)
@@ -266,8 +268,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &config_dir.join("codex-sessions"),
     )?;
 
-    let guest =
-        PathBuf::from(std::env::var_os("AGENT_VM_GUEST").context("AGENT_VM_GUEST is not set")?);
+    let guest = PathBuf::from(env::var_os("AGENT_VM_GUEST").context("AGENT_VM_GUEST is not set")?);
     let kernel_params = fs::read_to_string(guest.join("kernel-params"))?;
     let mut filesystems = vec![
         Filesystem {
@@ -309,13 +310,13 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         memory_mib: host_memory_mib(),
         uid: session.user.uid,
         gid: session.user.gid,
-        ssh_auth_sock: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+        ssh_auth_sock: env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
         allow_ssh: session.cli.ssh,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
         nix_daemon_socket: PathBuf::from(NIX_DAEMON_SOCKET),
         scratch_disk: PathBuf::from(format!(
             "/proc/{}/fd/{}",
-            std::process::id(),
+            process::id(),
             session.scratch_disk.as_raw_fd()
         )),
         console_log: session.cli.debug,
@@ -389,7 +390,7 @@ async fn wait_until_ready(
         if Instant::now() > deadline {
             bail!("the VM did not boot in time\n{}", log_tails(run_dir));
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        sleep(Duration::from_millis(10)).await;
     }
 }
 
@@ -416,7 +417,7 @@ async fn run_ssh(
     vsock_path: &Path,
     signals: &mut Signals,
 ) -> Result<ExitCode> {
-    let exe = std::env::current_exe()?;
+    let exe = env::current_exe()?;
     let proxy = format!(
         "ProxyCommand={} __vsock-connect {} {}",
         exe.display(),
@@ -462,7 +463,7 @@ async fn run_ssh(
     ] {
         cmd.args(["-o", opt]);
     }
-    cmd.arg(if std::io::stdin().is_terminal() {
+    cmd.arg(if io::stdin().is_terminal() {
         "-t"
     } else {
         "-T"
@@ -482,7 +483,7 @@ async fn run_ssh(
                 // still its own.
                 unsafe { libc::kill(pid as libc::pid_t, signal) };
             }
-            let _ = tokio::time::timeout(SSH_EXIT_TIMEOUT, ssh.wait()).await;
+            let _ = timeout(SSH_EXIT_TIMEOUT, ssh.wait()).await;
             return Ok(signal_exit(signal));
         }
     };
@@ -542,8 +543,8 @@ fn quote(arg: &OsStr) -> Result<String> {
 fn current_user() -> Result<User> {
     // SAFETY: plain syscalls.
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-    let name = std::env::var("USER").context("USER is not set")?;
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
+    let name = env::var("USER").context("USER is not set")?;
+    let home = env::var_os("HOME").context("HOME is not set")?;
     let home = Path::new(&home).canonicalize()?;
     Ok(User {
         name,
@@ -555,8 +556,8 @@ fn current_user() -> Result<User> {
 
 /// Whether `command` is in the host's PATH.
 fn in_path(command: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(command).is_file()))
+    env::var_os("PATH")
+        .is_some_and(|path| env::split_paths(&path).any(|dir| dir.join(command).is_file()))
 }
 
 /// Shows paths in the home directory as `~/...`.
@@ -570,8 +571,7 @@ fn tilde(path: &Path, home: &Path) -> String {
 /// The name of a directory, usable in host and unit names.
 fn project_name(dir: &Path) -> String {
     dir.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|n| n.to_string_lossy().into_owned())
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' {
@@ -585,7 +585,7 @@ fn project_name(dir: &Path) -> String {
 }
 
 fn host_cpus() -> u32 {
-    std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
+    thread::available_parallelism().map_or(1, |n| n.get() as u32)
 }
 
 /// The host's RAM, rounded down to 128 MiB. The guest doesn't see swap.

@@ -3,6 +3,7 @@
 
 use crate::shares::Share;
 use anyhow::{Context, Result, bail};
+use std::env;
 use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The host user. The guest gets a user with the same name, IDs, and home.
-pub struct User {
+pub(crate) struct User {
     /// The login name.
     pub name: String,
     /// The user ID.
@@ -22,14 +23,14 @@ pub struct User {
 }
 
 /// What the guest may use on the host, besides its shares.
-pub struct Access {
+pub(crate) struct Access {
     /// SSH logins via the host's ssh-agent (`--ssh`).
     pub ssh: bool,
 }
 
 /// Writes the config share to `dir` and returns the virtiofs tag of each
 /// share.
-pub fn write(
+pub(crate) fn write(
     dir: &Path,
     user: &User,
     hostname: &str,
@@ -145,7 +146,7 @@ pub fn write(
     // Environment for the user's sessions, sourced by `/etc/profile`.
     let profile = [
         ("GH_TOKEN", github_token(home)),
-        ("NIX_PATH", std::env::var("NIX_PATH").ok()),
+        ("NIX_PATH", env::var("NIX_PATH").ok()),
         ("TZ", timezone()),
     ];
     let mut profile_env = String::new();
@@ -165,7 +166,7 @@ pub fn write(
 const NIX_FILES: &[&str] = &["nix.conf", "registry.json"];
 
 /// The host name of every VM in `known_hosts`.
-pub const SSH_HOST_ALIAS: &str = "agent-vm";
+pub(crate) const SSH_HOST_ALIAS: &str = "agent-vm";
 
 /// Generates an ed25519 key pair without passphrase at `path` and
 /// `path.pub`.
@@ -196,7 +197,7 @@ fn canonical(path: &str) -> String {
 }
 
 /// Quotes `value` for a POSIX shell.
-pub fn shell_quote(value: &str) -> String {
+pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 

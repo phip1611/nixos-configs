@@ -13,7 +13,7 @@ use std::path::Path;
 /// `~/.codex/sessions/YYYY/MM/DD/`. The first line of each file records the
 /// session's directory. Unlike a share of the whole directory, the copy
 /// gives the VM only the sessions of `cwd`.
-pub fn copy_sessions(home: &Path, cwd: &Path, dst: &Path) -> Result<()> {
+pub(crate) fn copy_sessions(home: &Path, cwd: &Path, dst: &Path) -> Result<()> {
     // Such sessions can't be found, see `cwd_field()`.
     let Some(cwd) = cwd.to_str() else {
         return Ok(());

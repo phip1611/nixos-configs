@@ -1,7 +1,8 @@
 //! The startup line on the terminal: a spinner while the VM boots, then a
 //! short summary.
 
-use std::io::{IsTerminal, Write};
+use std::env;
+use std::io::{self, IsTerminal, Write};
 use std::time::Instant;
 
 const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -16,7 +17,7 @@ const RESET: &str = "\x1b[0m";
 /// Erases the whole line that the cursor is in.
 const ERASE_LINE: &str = "\x1b[2K";
 
-pub struct Banner {
+pub(crate) struct Banner {
     start: Instant,
     details: String,
     enabled: bool,
@@ -25,18 +26,18 @@ pub struct Banner {
 
 impl Banner {
     /// Only shown if stderr is a terminal. Honors `NO_COLOR`.
-    pub fn new(start: Instant, details: String) -> Self {
-        let enabled = std::io::stderr().is_terminal();
+    pub(crate) fn new(start: Instant, details: String) -> Self {
+        let enabled = io::stderr().is_terminal();
         Self {
             start,
             details,
             enabled,
-            color: enabled && std::env::var_os("NO_COLOR").is_none(),
+            color: enabled && env::var_os("NO_COLOR").is_none(),
         }
     }
 
     /// Shows the spinner frame for the elapsed time.
-    pub fn tick(&self) {
+    pub(crate) fn tick(&self) {
         let elapsed = self.start.elapsed();
         let frame = FRAMES[(elapsed.as_millis() / FRAME_MILLIS) as usize % FRAMES.len()];
         let status = format!("booting · {} · {:.1}s", self.details, elapsed.as_secs_f32());
@@ -52,7 +53,7 @@ impl Banner {
     }
 
     /// Replaces the spinner with a summary line that stays.
-    pub fn ready(&self, summary: &str) {
+    pub(crate) fn ready(&self, summary: &str) {
         let status = format!(
             "ready in {:.1}s · {} · {summary}",
             self.start.elapsed().as_secs_f32(),
@@ -70,7 +71,7 @@ impl Banner {
     }
 
     /// Removes the line, e.g. before an error message.
-    pub fn clear(&self) {
+    pub(crate) fn clear(&self) {
         self.show("", false);
     }
 
@@ -87,7 +88,7 @@ impl Banner {
         if !self.enabled {
             return;
         }
-        let mut stderr = std::io::stderr().lock();
+        let mut stderr = io::stderr().lock();
         let _ = write!(
             stderr,
             "\r{ERASE_LINE}{line}{}",

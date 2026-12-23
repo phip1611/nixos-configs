@@ -6,11 +6,11 @@
 use std::os::unix::net::UnixDatagram;
 
 const SOCKET: &str = "/run/systemd/journal/socket";
-pub const IDENTIFIER: &str = "agent-vm";
+pub(crate) const IDENTIFIER: &str = "agent-vm";
 
 /// Logs `message` for the VM `vm`. Errors are ignored: logging must never
 /// break a session.
-pub fn log(vm: &str, message: &str) {
+pub(crate) fn log(vm: &str, message: &str) {
     // The simple `KEY=value\n` format doesn't allow newlines in values.
     let message = message.replace('\n', " ");
     let vm = vm.replace('\n', " ");
