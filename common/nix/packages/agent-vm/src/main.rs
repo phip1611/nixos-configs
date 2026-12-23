@@ -25,6 +25,7 @@ mod codex;
 mod host;
 mod journal;
 mod ports;
+mod run_dir;
 mod scratch;
 mod session;
 mod shares;
