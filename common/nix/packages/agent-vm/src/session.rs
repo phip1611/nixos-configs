@@ -31,6 +31,7 @@ pub(crate) fn write(
     project_key: &str,
     shares: &[Share],
     ssh_key: &Path,
+    nix: bool,
 ) -> Result<Vec<String>> {
     fs::DirBuilder::new().mode(0o700).create(dir)?;
     let home = &user.home;
@@ -50,6 +51,7 @@ pub(crate) fn write(
         ("AVM_HOME", path_str(home)?),
         ("AVM_HOSTNAME", hostname.to_owned()),
         ("AVM_PROJECT_KEY", project_key.to_owned()),
+        ("AVM_NIX", u8::from(nix).to_string()),
         (
             "AVM_HOST_PROFILE",
             canonical(&format!("/etc/profiles/per-user/{}", user.name)),

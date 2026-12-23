@@ -22,7 +22,7 @@ them to the agent: `claude-vm -- --debug`. On NixOS, enable the module
 `claude-vm` and `codex-vm` (`agent-vm --agent ...`, with the same options)
 for the agents you enable, default directories (`~/dev`, `~/Downloads`, and
 `/etc/bootitems` read-only, `~/workloads` read-write for Cloud Hypervisor's
-integration tests), and the nix-daemon proxy that VMs need for Nix.
+integration tests), and a nix-daemon proxy, see [Nix in the VM](#nix-in-the-vm).
 
 See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 [SECURITY.md](SECURITY.md) for the threat model.
@@ -46,6 +46,19 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   of paths over 200 characters are not imported.
 - `gh` and Git over HTTPS use the token of your host's `gh` login. For fewer
   rights, put a dedicated token into `~/.config/agent-vm/gh-token`.
+
+## Nix in the VM
+
+`nix build`, `nix shell`, and the like in the VM use the host's nix-daemon,
+as an untrusted user. A trusted user could change what the host runs, e.g.
+by importing unsigned store paths. agent-vm uses the first of these that
+applies:
+
+1. The nix-daemon proxy of the NixOS module, which connects as an untrusted
+   user.
+2. The host's nix-daemon directly, if it doesn't trust you, i.e. you are not
+   in its `trusted-users`.
+3. None: the VM has no Nix, and agent-vm says so at start.
 
 ## How It Works
 
