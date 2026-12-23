@@ -13,9 +13,9 @@ instructions. Where they differ, these rules win:
   To change a read-only one, ask the user to restart the VM with
   `--dir-rw PATH`.
 - The host's loopback services (`localhost` on the host) are not reachable.
-- SSH logins, e.g. `ssh` or `git push` via SSH, only work if the user started
-  the VM with `--ssh`. Without it, Git uses HTTPS and the GitHub token for
-  GitHub. Signing commits and tags always works.
+- Git via SSH, e.g. `git push`, and signing commits and tags work. Other SSH
+  logins, e.g. `ssh HOST`, only work if the user started the VM with
+  `--ssh-hosts`.
 - You have passwordless `sudo`.
 - Docker is available, rootful.
 - Put large files that don't need to last, e.g. build outputs, in
