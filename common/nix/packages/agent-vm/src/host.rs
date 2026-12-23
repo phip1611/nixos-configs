@@ -5,7 +5,7 @@ use crate::run_dir::RunDir;
 use crate::session::{self, Access, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
-use crate::{codex, ports, scratch, vsock};
+use crate::{codex, journal, ports, scratch, vsock};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
 use std::env;
@@ -174,7 +174,20 @@ async fn run(cli: Cli, cwd: PathBuf, name: String) -> Result<ExitCode> {
     // Ctrl-C while booting, closing the terminal, or SIGTERM stop the VM,
     // see `run_vm()`. Dropping the session cleans up in any case.
     let mut signals = Signals::new()?;
-    run_vm(&session, &mut signals).await
+    let result = run_vm(&session, &mut signals).await;
+    log_seccomp_violations(&session);
+    result
+}
+
+/// Shows the system call that Cloud Hypervisor stopped for, if any, and
+/// logs it to the journal. Its log is in the run dir, which goes away
+/// without `--debug`. The VM must be stopped, so that the log is complete.
+fn log_seccomp_violations(session: &Session) {
+    let log = fs::read_to_string(session.run_dir.join(vm::CH_LOG)).unwrap_or_default();
+    for line in log.lines().filter(|l| l.contains(vm::SECCOMP_VIOLATION)) {
+        eprintln!("agent-vm: Cloud Hypervisor stopped: {line}");
+        journal::log(&session.name, line);
+    }
 }
 
 /// Writes the guest's config, starts the VM, waits for the guest's sshd, and
@@ -253,11 +266,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         allow_ssh: session.cli.ssh,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
         nix_daemon_socket: PathBuf::from(NIX_DAEMON_SOCKET),
-        scratch_disk: PathBuf::from(format!(
-            "/proc/{}/fd/{}",
-            process::id(),
-            session.scratch_disk.as_raw_fd()
-        )),
+        scratch_disk: session.scratch_disk.as_raw_fd(),
         console_log: session.cli.debug,
     };
 

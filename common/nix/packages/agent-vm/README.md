@@ -43,6 +43,8 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   disk is a scratch disk for large files that don't need to last, such as
   Docker's images and `/var/tmp`: new for each VM, a sparse, deleted file on
   the host.
+- **Cloud Hypervisor** runs with its seccomp filter and Landlock: it can
+  only use the system calls and files that it needs for the VM.
 - **Shares:** one unprivileged, sandboxed `virtiofsd` per directory, mounted
   at the same path as on the host. The guest's home directory is
   `~/.local/share/agent-vm/home/`. `/tmp/agent-vm/` is shared by all VMs.
@@ -72,3 +74,5 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   log out.
 - `journalctl --user -t agent-vm` shows every use of the SSH key,
   refused ones included.
+- If Cloud Hypervisor stops for a forbidden system call, the journal shows
+  the call.
