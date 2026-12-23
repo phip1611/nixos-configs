@@ -42,7 +42,8 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   `~/.local/share/agent-vm/home/` and shared by all VMs. Your settings,
   skills, and the sessions of the current directory come from the host. This
   is one-way: sessions from a VM are not copied back to the host. Codex only
-  lists the sessions of the account you are logged in with.
+  lists the sessions of the account you are logged in with. Claude sessions
+  of paths over 200 characters are not imported.
 - `gh` and Git over HTTPS use the token of your host's `gh` login. For fewer
   rights, put a dedicated token into `~/.config/agent-vm/gh-token`.
 
