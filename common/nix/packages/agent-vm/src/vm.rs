@@ -5,6 +5,7 @@ use crate::{agent, journal, ports, vsock};
 use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
 use std::io;
+use std::os::fd::RawFd;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
@@ -38,6 +39,10 @@ const SCRATCH_DISK_SERIAL: &str = "scratch";
 
 /// Cloud Hypervisor's output, in the log dir.
 pub(crate) const CH_LOG: &str = "cloud-hypervisor.log";
+/// How Cloud Hypervisor's SIGSYS handler starts its line in `CH_LOG` for a
+/// system call that its seccomp filter forbids, e.g. `Probable seccomp
+/// violation: si_syscall=41 si_arch=0xc000003e thread=vcpu0`.
+pub(crate) const SECCOMP_VIOLATION: &str = "Probable seccomp violation:";
 /// The guest's console, in the log dir, with `--debug`.
 pub(crate) const CONSOLE_LOG: &str = "console.log";
 
@@ -91,8 +96,9 @@ pub(crate) struct Plan {
     pub known_hosts: PathBuf,
     /// The nix-daemon proxy of the NixOS module.
     pub nix_daemon_socket: PathBuf,
-    /// The guest's empty disk for large files that don't need to last.
-    pub scratch_disk: PathBuf,
+    /// The guest's empty disk for large files that don't need to last, a
+    /// deleted file. Cloud Hypervisor inherits it.
+    pub scratch_disk: RawFd,
     /// Write the guest's console to `log_dir`.
     pub console_log: bool,
 }
@@ -248,7 +254,13 @@ fn spawn_virtiofsd(plan: &Plan, fs: &Filesystem) -> Result<Child> {
 /// Starts Cloud Hypervisor: direct kernel boot, with all devices.
 fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
     let mut cmd = Command::new("cloud-hypervisor");
-    cmd.arg("--kernel")
+    // Restricts Cloud Hypervisor to the paths in its configuration, and to
+    // the system calls that each of its threads needs. A forbidden system
+    // call stops it, and it logs the call, see `SECCOMP_VIOLATION`.
+    cmd.arg("--landlock")
+        .arg("--seccomp")
+        .arg("true")
+        .arg("--kernel")
         .arg(&plan.kernel)
         .arg("--initramfs")
         .arg(&plan.initrd)
@@ -280,14 +292,27 @@ fn spawn_cloud_hypervisor(plan: &Plan) -> Result<Child> {
         ))
         .arg("--vsock")
         .arg(format!("cid={GUEST_CID},socket={}", plan.vsock.display()))
+        // Via its own `/proc` entry: Landlock doesn't let it access the
+        // entries of other processes, e.g. agent-vm's.
         .arg("--disk")
         .arg(format!(
-            "path={},serial={SCRATCH_DISK_SERIAL},image_type=raw",
-            plan.scratch_disk.display()
+            "path=/proc/self/fd/{},serial={SCRATCH_DISK_SERIAL},image_type=raw",
+            plan.scratch_disk
         ))
         .arg("--fs");
     for fs in &plan.filesystems {
         cmd.arg(format!("tag={},socket={}", fs.tag, fs.socket.display()));
+    }
+    // Copied out: the closure must not borrow `plan`.
+    let scratch_disk = plan.scratch_disk;
+    // SAFETY: fcntl() is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(scratch_disk, libc::F_SETFD, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
     spawn(cmd, &plan.log_dir.join(CH_LOG))
 }

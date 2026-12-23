@@ -20,9 +20,9 @@ const SUFFIX: &str = "-scratch.img";
 /// The file is deleted right after formatting, while it is open. Deleting
 /// only removes its name: the open file stays usable, and the kernel frees
 /// its space once the last file descriptor is closed. These are the one in
-/// `Session` and Cloud Hypervisor's, which opens the file via
-/// `/proc/<pid>/fd/<fd>`. The kernel closes them whenever a process exits,
-/// so the space also comes back after a crash or SIGKILL. Only if agent-vm
+/// `Session` and the one that Cloud Hypervisor inherits. The kernel closes
+/// them whenever a process exits, so the space also comes back after a
+/// crash or SIGKILL. Only if agent-vm
 /// dies during the formatting, the file stays: the next start removes it.
 pub(crate) async fn create(dir: &Path, name: &str) -> Result<File> {
     for path in run_dir::leftovers(dir, SUFFIX) {
