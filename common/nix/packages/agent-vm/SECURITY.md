@@ -93,6 +93,8 @@ What a manipulated agent can do, compared to the same agent on the host:
 - **Fixed-output Nix builds reach the host's loopback services.** Builds
   with a fixed output hash, e.g. downloads, run in the host's network
   namespace. The agent can use such a build to reach services that only
-  listen on the host's `127.0.0.1`.
+  listen on the host's `127.0.0.1`. The common system module's hardening
+  blocks this with an nftables rule, see
+  `common/modules/system/hardening.nix`.
 - **VMs can influence each other** through the shared agent state, cargo
   home, and `/tmp/agent-vm/`.
