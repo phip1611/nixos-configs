@@ -244,12 +244,8 @@ in
   systemd.services.agent-vm-ssh-agent =
     mkSocketForward "Forward the ssh-agent socket to the host" "/run/agent-vm/ssh-agent.sock"
       ports.sshAgent;
-  # Without --ssh, the host's ssh-agent refuses logins. GitHub then works
-  # via HTTPS and the GitHub token, see guest-setup.sh.
-  environment.etc."agent-vm/github-https.gitconfig".text = ''
-    [url "https://github.com/"]
-      insteadOf = git@github.com:
-      insteadOf = ssh://git@github.com/
+  # Git over HTTPS uses the GitHub token, like `gh`.
+  environment.etc.gitconfig.text = ''
     [credential "https://github.com"]
       helper =
       helper = !gh auth git-credential
@@ -257,12 +253,21 @@ in
   # Always use the host's daemon. Without it, Nix would quietly fall back to
   # a private store in the VM's home and download everything again.
   environment.variables.NIX_REMOTE = "daemon";
-  systemd.services.agent-vm-nix-daemon =
-    mkSocketForward "Forward the nix-daemon socket to the host" "/nix/var/nix/daemon-socket/socket"
-      ports.nixDaemon;
+  systemd.services.agent-vm-nix-daemon = lib.mkMerge [
+    (mkSocketForward "Forward the nix-daemon socket to the host" "/nix/var/nix/daemon-socket/socket"
+      ports.nixDaemon
+    )
+    # Written by the setup if the host gives the guest a nix-daemon.
+    { unitConfig.ConditionPathExists = "/run/agent-vm/nix"; }
+  ];
 
   # Like on the host: builds and file watchers need many open files.
   systemd.settings.Manager.DefaultLimitNOFILE = "524288";
+  # systemd holds back all mount jobs (e.g. /run/wrappers for sudo) while it
+  # rate limits reading the mount table, by default after 5 changes in 1 s.
+  # The setup's shares and the scratch disk reach that at every boot, which
+  # delayed the session by up to a second.
+  systemd.managerEnvironment.SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST = "50";
   # The guest caches files it reads, including those from virtiofs. With all
   # host RAM, it never runs short of memory and keeps the cache forever, so
   # free page reporting can't return it to the host. Drop it while the VM is

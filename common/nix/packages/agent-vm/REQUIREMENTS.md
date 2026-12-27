@@ -48,14 +48,15 @@ normal local session, but the agent only sees what you share. See
 
 - Same network as the host, except for the host's loopback services.
 - SSH via the host's ssh-agent: the key never enters the VM. Commits and tags
-  are signed with it. SSH logins, e.g. `git push` via SSH, need `--ssh`.
-  Without it, Git uses HTTPS and the GitHub token for GitHub. Every use is
-  logged: `journalctl --user -t agent-vm`.
+  are signed with it, and logins as `git` work, e.g. `git push` via SSH.
+  Other logins, e.g. `ssh HOST`, need `--ssh-hosts`. Every use is logged:
+  `journalctl --user -t agent-vm`.
 - `gh` and Git over HTTPS use the token of the host's `gh` login, or a
   dedicated token from `~/.config/agent-vm/gh-token` if it exists. Only the
   token enters the VM, not `~/.config/gh`.
-- Nix builds run on the host's nix-daemon as an untrusted user. This needs
-  the NixOS module. Without it, `agent-vm` refuses to start.
+- Nix builds run on the host's nix-daemon as an untrusted user: via the
+  NixOS module's proxy, or directly if the daemon doesn't trust the user.
+  Otherwise, the VM has no Nix.
 
 ## Resources
 

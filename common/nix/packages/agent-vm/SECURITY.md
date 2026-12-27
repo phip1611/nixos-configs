@@ -6,8 +6,8 @@ everything you share with it and change what you share writable.
 
 Most other things stay available to the agent, as on the host: the network,
 GitHub with your `gh` login, Git signatures with your SSH key, and Nix builds.
-The exceptions are the private SSH key itself, SSH logins without `--ssh`, and
-the host's loopback services.
+The exceptions are the private SSH key itself, SSH logins as other users than
+`git` without `--ssh-hosts`, and the host's loopback services.
 
 ## Attacker
 
@@ -29,14 +29,14 @@ What a manipulated agent can do, compared to the same agent on the host:
 |--------------------------------------------------|----------------------|---------------------------------------------------|
 | Read keys, keyrings, browser data, mail          | yes                  | no                                                |
 | Steal the private SSH key                        | yes                  | no: signatures only, each logged                  |
-| Become root via Nix `trusted-users`              | yes                  | no: untrusted nix-daemon proxy                    |
+| Become root via Nix `trusted-users`              | yes                  | no: always untrusted, else no Nix                 |
 | Run programs on the host                         | yes                  | only sandboxed: Nix builds                        |
 | Keylogging, clipboard, desktop D-Bus             | yes                  | no                                                |
 | Persist on the host (shell rc, units, hooks)     | yes                  | only via the project, see below                   |
 | Delete or change files                           | all of `$HOME`       | writable shares only                              |
 | Leak files to the internet                       | all of `$HOME`       | all shares                                        |
-| Log in to servers as you                         | yes                  | only with `--ssh`, SSH key use is logged          |
-| Push to GitHub as you                            | yes                  | yes, with the GitHub token, or SSH with `--ssh`   |
+| Log in to servers as you                         | yes                  | as `git`, else `--ssh-hosts`. Logged              |
+| Push to GitHub as you                            | yes                  | yes, via SSH or with the GitHub token             |
 | Reach the LAN, the tailnet, host services        | yes                  | yes, except the host's loopback services          |
 | Reach the host's loopback services               | yes                  | only via fixed-output Nix builds                  |
 
@@ -49,8 +49,8 @@ What a manipulated agent can do, compared to the same agent on the host:
 | virtiofs        | VM state, `/tmp/agent-vm/`                 | Separate from the host's agent state and cargo home          |
 | virtiofs        | The agents' settings, skills, cwd sessions | Read-only. The guest copies them into its state              |
 | virtio-blk      | An empty scratch disk: Docker, `/var/tmp`  | New for each VM: a deleted file in `~/.cache/agent-vm/`      |
-| ssh-agent       | Signatures with your SSH key               | Never the key. Git signatures only, unless `--ssh`. Logged   |
-| nix-daemon      | Builds on the host                         | As an untrusted user: no unsigned imports                    |
+| ssh-agent       | Signatures with your SSH key               | Never the key. Git only, unless `--ssh-hosts`. Logged        |
+| nix-daemon      | Builds on the host                         | Only as an untrusted user: no unsigned imports               |
 | Network         | The host's network (passt)                 | Not the host's loopback services                             |
 | `gh`            | The `gh` login's token, or a dedicated one | All rights of the token. Not the rest of `~/.config/gh`      |
 
@@ -70,13 +70,14 @@ What a manipulated agent can do, compared to the same agent on the host:
   all shared directories, imported session transcripts, the GitHub token,
   and the agents' logins in the VM.
 - **The network is open.** The VM reaches your LAN, the tailnet, and the
-  host's own services on its LAN and tailnet addresses, e.g. its sshd. With
-  `--ssh`, no key in your ssh-agent may be authorized for your user on the
-  host itself. Otherwise, the VM could log in to the host.
+  host's own services on its LAN and tailnet addresses, e.g. its sshd. No
+  key in your ssh-agent may be authorized for a `git` user with a normal
+  shell, e.g. on your own servers. With `--ssh-hosts`, this applies to your
+  user on the host itself, too. Otherwise, the VM could log in there.
 - **SSH and GitHub as you.** The agent can sign commits and tags, and push
-  with the GitHub token. With `--ssh`, it can also log in to hosts with your
-  SSH key. The journal shows every use of the SSH key, but not of the GitHub
-  token.
+  via SSH or with the GitHub token. With `--ssh-hosts`, it can also log in
+  to hosts as other users than `git`. The journal shows every use of the SSH
+  key, but not of the GitHub token.
 - **The GitHub token is your `gh` login's by default.** The agent has all
   its rights. If it has the scope `admin:public_key`, e.g. after uploading an
   SSH key with `gh auth login`, the agent can add its own SSH key to your

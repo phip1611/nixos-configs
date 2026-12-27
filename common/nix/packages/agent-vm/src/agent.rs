@@ -1,8 +1,9 @@
 //! ssh-agent proxy for the VM.
 //!
-//! The VM may list keys and request Git signatures (commits and tags).
-//! SSH logins and other signatures need `--ssh`. Everything else, e.g.
-//! adding or removing keys, is refused. Each signature request is logged to
+//! The VM may list keys, request Git signatures (commits and tags), and log
+//! in as `git`, e.g. for `git push` via SSH. Logins as other users and other
+//! signatures need `--ssh-hosts`. Everything else, e.g. adding or removing
+//! keys, is refused. Each signature request is logged to
 //! the user's journal. The private key never leaves the host's agent.
 //!
 //! Protocol: <https://datatracker.ietf.org/doc/html/draft-miller-ssh-agent>
@@ -24,18 +25,20 @@ const SSH_MSG_USERAUTH_REQUEST: u8 = 50;
 const SESSION_BIND: &[u8] = b"session-bind@openssh.com";
 /// The namespace of Git's SSH signatures (`ssh-keygen -Y sign -n git`).
 const GIT_NAMESPACE: &[u8] = b"git";
+/// The user of Git forges' SSH logins, e.g. `git@github.com`.
+const GIT_USER: &[u8] = b"git";
 /// Messages are small. This limits memory use for malicious input.
 const MAX_MESSAGE: usize = 256 * 1024;
 
 /// Serves one connection from the guest: forwards allowed requests to the
 /// host's agent at `upstream`, and logs each signature request. Without
-/// `allow_ssh`, only Git signatures are allowed.
+/// `allow_all`, only Git signatures and logins as `git` are allowed.
 pub(crate) async fn handle(
     vm: String,
     mut guest: UnixStream,
     upstream: &Path,
     known_hosts: &Path,
-    allow_ssh: bool,
+    allow_all: bool,
 ) -> Result<()> {
     let mut agent = UnixStream::connect(upstream).await?;
     // The host key of the last session-bind on this connection.
@@ -48,14 +51,14 @@ pub(crate) async fn handle(
             Some(&SSH_AGENTC_REQUEST_IDENTITIES) => true,
             Some(&SSH_AGENTC_SIGN_REQUEST) => {
                 let purpose = Purpose::of(&msg[1..]);
-                let allowed = allow_ssh || purpose == Purpose::GitSignature;
+                let allowed = allow_all || purpose.is_git();
                 let description = purpose.describe(host_key.as_deref(), known_hosts);
                 journal::log(
                     &vm,
                     &if allowed {
                         format!("ssh-agent signature: {description}")
                     } else {
-                        format!("ssh-agent refused: {description} (needs --ssh)")
+                        format!("ssh-agent refused: {description} (needs --ssh-hosts)")
                     },
                 );
                 allowed
@@ -123,6 +126,15 @@ enum Purpose<'a> {
 }
 
 impl<'a> Purpose<'a> {
+    /// Git signatures and logins to Git forges.
+    fn is_git(&self) -> bool {
+        match self {
+            Self::GitSignature => true,
+            Self::Login { user } => *user == GIT_USER,
+            _ => false,
+        }
+    }
+
     /// Classifies the body of a sign request.
     fn of(body: &'a [u8]) -> Self {
         let mut r = Reader(body);
@@ -279,6 +291,16 @@ mod tests {
         put_string(&mut data, b"ssh-connection");
         let body = sign_request(&data);
         assert_eq!(Purpose::of(&body), Purpose::Login { user: b"git" });
+    }
+
+    #[test]
+    fn only_git_is_allowed_by_default() {
+        assert!(Purpose::GitSignature.is_git());
+        assert!(Purpose::Login { user: b"git" }.is_git());
+        assert!(!Purpose::Login { user: b"root" }.is_git());
+        assert!(!Purpose::Login { user: b"gitx" }.is_git());
+        assert!(!Purpose::OtherSignature { namespace: b"file" }.is_git());
+        assert!(!Purpose::Unknown.is_git());
     }
 
     #[test]
