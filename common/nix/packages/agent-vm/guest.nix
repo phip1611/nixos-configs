@@ -19,6 +19,34 @@ let
   ports = {
     nixDaemon = 1025;
     sshAgent = 1026;
+    clipboard = 1027;
+  };
+
+  # Pastes images from the host's clipboard, see `src/clipboard.rs`. Only
+  # what Claude Code runs on Ctrl+V. It copies via OSC 52 over SSH, not via
+  # xclip.
+  xclip = pkgs.writeShellApplication {
+    name = "xclip";
+    runtimeInputs = with pkgs; [
+      coreutils
+      socat
+    ];
+    text = ''
+      if [ "$*" = "-selection clipboard -o -t TARGETS" ]; then
+        request=types
+      elif [ $# = 5 ] && [ "$1 $2 $3 $4" = "-selection clipboard -o -t" ]; then
+        request="get $5"
+      else
+        echo "xclip: only pasting images from the host is supported" >&2
+        exit 1
+      fi
+      out=$(mktemp)
+      trap 'rm -f "$out"' EXIT
+      printf '%s\n' "$request" | socat -t 30 - VSOCK-CONNECT:2:${toString ports.clipboard} >"$out"
+      # The host sends nothing if there is no such image.
+      [ -s "$out" ] || exit 1
+      cat "$out"
+    '';
   };
 
   # Forwards a guest Unix socket to a host vsock port.
@@ -160,9 +188,11 @@ in
   };
   # Host tools: the host user profile is linked to /etc/profiles/per-user
   # during setup, which is in PATH by default. The host system profile and
-  # host cargo-installed tools come last.
+  # host cargo-installed tools come last. The guest's xclip comes first, so
+  # that it wins over an xclip of the host.
   environment.extraInit = ''
     export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    export PATH="${xclip}/bin:$PATH"
     export PATH="$PATH:/run/agent-vm/host-system/sw/bin:/run/agent-vm/host-cargo-bin"
     if [ -r ${configDir}/profile.env ]; then
       . ${configDir}/profile.env

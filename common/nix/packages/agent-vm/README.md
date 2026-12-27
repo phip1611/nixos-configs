@@ -85,6 +85,10 @@ applies:
   host's ssh-agent and builds to the host's nix-daemon. Without
   `--ssh-hosts`, the ssh-agent proxy only allows Git signatures and logins
   as `git`, e.g. `git push` via SSH.
+- **Clipboard:** the guest's `xclip` asks a proxy on the host for the
+  clipboard's image, which is what Claude Code runs on Ctrl+V. The proxy
+  never sends text, as the VM can ask at any time: text pastes through the
+  terminal.
 - **VMs:** the guest has `/dev/kvm`, so the agent can run VMs nested in its
   VM, also in containers.
 - **Resources:** the VM runs at the lowest CPU priority, and the kernel kills
