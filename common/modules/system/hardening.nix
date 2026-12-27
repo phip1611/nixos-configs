@@ -77,5 +77,30 @@ in
       "net.ipv6.conf.all.accept_redirects" = 0;
       "net.ipv6.conf.default.accept_redirects" = 0;
     };
+
+    # Fixed-output derivations, e.g. fetchers, run in the host's network
+    # namespace, as they need the internet. Thus, any such build, e.g. from
+    # someone else's flake, reaches the services on the host's loopback and
+    # its own addresses, which all go via `lo`. These often don't check who
+    # connects, e.g. an IDE's MCP server. Other builds have their own network
+    # namespace, which this doesn't affect. DNS stays allowed for the local
+    # resolver. `networking.nix` enables nftables.
+    networking.nftables.tables.nix-build-loopback =
+      let
+        # The primary group of Nix's build users. As a number, as the ruleset
+        # check at build time can't resolve group names.
+        nixbld = toString config.ids.gids.nixbld;
+      in
+      {
+        family = "inet";
+        content = ''
+          chain output {
+            type filter hook output priority filter; policy accept;
+            oifname "lo" meta skgid ${nixbld} udp dport 53 accept
+            oifname "lo" meta skgid ${nixbld} tcp dport 53 accept
+            oifname "lo" meta skgid ${nixbld} reject
+          }
+        '';
+      };
   };
 }
