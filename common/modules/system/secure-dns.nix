@@ -31,7 +31,9 @@ let
 in
 {
   config = lib.mkIf (cfg.enable && cfg.withSecureDns) {
-    # Wait for https://github.com/NixOS/nixpkgs/pull/377577 to be resolved
+    # The dnscrypt-proxy module only sets this with mkDefault. Any other
+    # definition (e.g. `mkOverride 150 [ ]` in the NixOS test instrumentation)
+    # would silently send all queries to the DNS server of the local network.
     networking.nameservers = lib.mkForce [ "127.0.0.1" ];
 
     # Establishes a local DNS proxy that acts as system-wide DNS server. It
@@ -84,16 +86,7 @@ in
 
           "quad9-doh-ip4-port443-nofilter-pri"
           "quad9-doh-ip6-port443-nofilter-pri"
-        ]
-        ++
-          # Specify those as additional backup, when we don't use systemd-resolved.
-          # These servers are already baked into systemd-resolved as fallback.
-          lib.optionals (!config.services.resolved.enable) [
-            "cloudflare"
-            "cloudflare-ipv6"
-            "google"
-            "google-ipv6"
-          ];
+        ];
       };
     };
 
@@ -110,11 +103,6 @@ in
       # Validating in resolved on top of that fails for some valid unsigned
       # domains, e.g. "x86.lol" with systemd 262.
       DNSSEC = false;
-      # Use DNS over TLS when the fallback servers are used. We only use
-      # opportunistic as some shitty ISPs and WiFis might block the DoT port.
-      DNSOverTLS = "opportunistic";
-      # https://github.com/systemd/systemd/pull/31537
-      # DNSOverHTTPS = true;
     };
 
     programs.captive-browser = lib.mkIf config.networking.networkmanager.enable {
