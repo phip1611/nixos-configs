@@ -7,6 +7,9 @@ instructions. Where they differ, these rules win:
   `/tmp`. Only `/tmp/agent-vm/` is shared with the host and other VMs. The
   rest of `/tmp` is lost when the VM stops.
 - Use `/tmp/agent-vm/` to exchange files with agents in other VMs.
+- You can't write to the host's clipboard. If the user wants to copy
+  something and copying in the terminal doesn't work, write it to a file in
+  `/tmp/agent-vm/` and tell them the path.
 - Only the current project and directories passed with `--dir-rw` are
   writable. Other directories, e.g. other projects in `~/dev`, are read-only.
 - Shared directories have the same paths as on the host, e.g. `~/dev/foo`.
