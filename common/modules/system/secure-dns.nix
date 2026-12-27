@@ -1,8 +1,22 @@
-# Secure DNS: System-wide DNSSEC + DNS over HTTPS (DOH)
+# Secure DNS: System-wide DNS over HTTPS (DoH) with DNSSEC validation by the
+# upstream resolvers.
 # Reference: https://nixos.wiki/wiki/Encrypted_DNS
 #
-# On mobile devices (laptops), I recommend the "captive-browser" [0] to get
-# access to shitty login portals, such as in airports and airplanes.
+# All queries go to the local dnscrypt-proxy only, which forwards them via
+# DoH to the resolvers in `server_names`. Trust model:
+# - Trusted: these resolvers. They see all queries and validate DNSSEC for
+#   us. Nothing local validates DNSSEC, so a lying resolver goes unnoticed.
+# - Not trusted: the local network and its DNS server (e.g. from DHCP). It
+#   only sees the lookups of `captive-browser` and names below the search
+#   domains of its link (e.g. `fritz.box`). NetworkManager sets these from
+#   DHCP, systemd-networkd only with `UseDomains=yes`.
+# - Fails closed: if no DoH resolver is reachable, lookups fail. There is no
+#   fallback to the DNS server of the local network.
+#
+# Captive portals (e.g. WiFis in airports) usually need the DNS server of the
+# local network before login. On machines with NetworkManager, run
+# `captive-browser` [0] to log in: it uses the DNS server from DHCP, only for
+# its own browser window.
 # [0] https://search.nixos.org/options?channel=unstable&show=programs.captive-browser&type=packages
 
 {
@@ -17,14 +31,14 @@ let
 in
 {
   config = lib.mkIf (cfg.enable && cfg.withSecureDns) {
-    # Wait for https://github.com/NixOS/nixpkgs/pull/377577 to be resolved
+    # The dnscrypt-proxy module only sets this with mkDefault. Any other
+    # definition (e.g. `mkOverride 150 [ ]` in the NixOS test instrumentation)
+    # would silently send all queries to the DNS server of the local network.
     networking.nameservers = lib.mkForce [ "127.0.0.1" ];
 
-    # Establishes a local DNS proxy that supports various DNS encryption
-    # protocols in background. Among them are DNSSEC and DNS over HTTPS (DOH).
-    # This proxy will act as system-wide DNS-server. It depends on the DNS
-    # server being used in backend whether DNSSEC and DoH, are actually used.
-    # See server list!
+    # Establishes a local DNS proxy that acts as system-wide DNS server. It
+    # forwards all queries via DoH to the servers below, which all validate
+    # DNSSEC.
     #
     # This works with and without systemd-resolved and systemd-networkd, as well
     # as with or without Tailscale DNS.
@@ -72,31 +86,30 @@ in
 
           "quad9-doh-ip4-port443-nofilter-pri"
           "quad9-doh-ip6-port443-nofilter-pri"
-        ]
-        ++
-          # Specify those as additional backup, when we don't use systemd-resolved.
-          # These servers are already baked into systemd-resolved as fallback.
-          lib.optionals (!config.services.resolved.enable) [
-            "cloudflare"
-            "cloudflare-ipv6"
-            "google"
-            "google-ipv6"
-          ];
+        ];
       };
     };
 
-    # Set some security options for `resolved`. These are only used, if the
-    # `dnscrypt-proxy` DNS server doesn't resolve a DNS request.
-    services.resolved.settings = {
-      # At first I wanted to use "true", then "allow-downgrade"; none can
-      # resolve "x86.lol". This is the first time I encountered a problem with
-      # my "secure DNS" setup since I started using it 3 months ago.
-      Resolve.DNSSEC = false;
-      # Use DNS over TLS when the fallback servers are used. We only use
-      # opportunistic as some shitty ISPs and WiFis might block the DoT port.
-      Resolve.DNSOverTLS = "opportunistic";
-      # https://github.com/systemd/systemd/pull/31537
-      # DNSOverHTTPS = true;
+    services.resolved.settings.Resolve = {
+      # Without a routing domain, resolved sends each query to dnscrypt-proxy
+      # and to all per-link DNS servers (e.g. from DHCP) in parallel and uses
+      # the first answer [0]. "~." makes dnscrypt-proxy the only server for
+      # all names. Names below a per-link search domain (e.g. `fritz.box`)
+      # still go to the DNS server of that link, as that match is more
+      # specific.
+      # [0] systemd-resolved.service(8), "PROTOCOLS AND ROUTING"
+      Domains = config.networking.search ++ [ "~." ];
+      # The upstream resolvers already validate DNSSEC (`require_dnssec`).
+      # Validating in resolved on top of that fails for some valid unsigned
+      # domains, e.g. "x86.lol" with systemd 262.
+      DNSSEC = false;
+    };
+
+    programs.captive-browser = lib.mkIf config.networking.networkmanager.enable {
+      enable = true;
+      # The interface name differs per machine. Without binding, the browser
+      # uses the default route, which is the captive network anyway.
+      bindInterface = false;
     };
   };
 }
