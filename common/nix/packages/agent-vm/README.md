@@ -11,7 +11,7 @@ and benchmarks to balance performance, security, and convenience.
 
 ```text
 agent-vm --agent claude|codex [--dir-ro PATH]... [--dir-rw PATH]...
-         [--ssh-hosts] [--shell] [AGENT_ARGS...]
+         [--ssh-hosts] [--no-clipboard] [--shell] [AGENT_ARGS...]
 ```
 
 The current directory (or its Git repository) is shared read-write. All other
@@ -36,7 +36,8 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
   - optionally `gh`, for the GitHub token, see below.
 
   The Nix package brings the rest: `cloud-hypervisor`, `virtiofsd`, `passt`,
-  `ssh`, `ssh-keygen`, and `mkfs.ext4`. A build without it, e.g. with
+  `ssh`, `ssh-keygen`, `mkfs.ext4`, and `xclip` and `wl-paste` for pasting
+  images, unless you have your own. A build without it, e.g. with
   `cargo build`, needs them in your `PATH` too.
 - Log in to each agent once inside a VM. The logins are stored in
   `~/.local/share/agent-vm/home/` and shared by all VMs. Your settings,

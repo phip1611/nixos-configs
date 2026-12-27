@@ -65,6 +65,9 @@ struct Cli {
     /// e.g. `git push` via SSH.
     #[arg(long)]
     ssh_hosts: bool,
+    /// Don't let the agent paste images from the host's clipboard.
+    #[arg(long)]
+    no_clipboard: bool,
     /// Start a shell instead of the agent. ARGS are run as a command instead.
     #[arg(long)]
     shell: bool,
@@ -283,6 +286,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         allow_all_ssh: session.cli.ssh_hosts,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
         nix_daemon_socket: nix_daemon.as_ref().ok().map(PathBuf::from),
+        clipboard: !session.cli.no_clipboard,
         scratch_disk: session.scratch_disk.as_raw_fd(),
         console_log: session.cli.debug,
     };

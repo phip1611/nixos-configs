@@ -21,6 +21,7 @@
 
 mod agent;
 mod banner;
+mod clipboard;
 mod codex;
 mod host;
 mod journal;
