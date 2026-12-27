@@ -13,6 +13,8 @@
   runCommand,
   rustPlatform,
   virtiofsd,
+  wl-clipboard,
+  xclip,
 }:
 
 let
@@ -63,6 +65,14 @@ runCommand "agent-vm"
           openssh
           passt
           virtiofsd
+        ]
+      } \
+      --suffix PATH : ${
+        # For the clipboard proxy. The host's own come first, as they fit
+        # its desktop.
+        lib.makeBinPath [
+          wl-clipboard
+          xclip
         ]
       }
   ''

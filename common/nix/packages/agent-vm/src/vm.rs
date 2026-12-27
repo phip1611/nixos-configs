@@ -1,7 +1,7 @@
 //! Runs the VM with Cloud Hypervisor, a virtiofsd for each share, passt for the
 //! network, and the host services for the guest (ssh-agent, nix-daemon).
 
-use crate::{agent, journal, ports, vsock};
+use crate::{agent, clipboard, journal, ports, vsock};
 use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
 use std::io;
@@ -96,6 +96,8 @@ pub(crate) struct Plan {
     pub known_hosts: PathBuf,
     /// The nix-daemon socket for the guest. None if it gets no Nix.
     pub nix_daemon_socket: Option<PathBuf>,
+    /// Let the guest paste images from the host's clipboard.
+    pub clipboard: bool,
     /// The guest's empty disk for large files that don't need to last, a
     /// deleted file. Cloud Hypervisor inherits it.
     pub scratch_disk: RawFd,
@@ -158,6 +160,9 @@ impl Vm {
         if let Some(upstream) = &plan.ssh_auth_sock {
             serve_ssh_agent(&plan, upstream.clone())?;
         }
+        if plan.clipboard {
+            serve_clipboard(&plan)?;
+        }
         if let Some(socket) = &plan.nix_daemon_socket {
             symlink(socket, vsock::listener_path(&plan.vsock, ports::NIX_DAEMON))?;
         }
@@ -213,6 +218,23 @@ fn serve_ssh_agent(plan: &Plan, upstream: PathBuf) -> Result<()> {
                     agent::handle(name.clone(), stream, &upstream, &known_hosts, allow_all).await
                 {
                     journal::log(&name, &format!("ssh-agent: {e:#}"));
+                }
+            });
+        }
+    });
+    Ok(())
+}
+
+/// Serves the guest's clipboard requests. Errors go to the journal.
+fn serve_clipboard(plan: &Plan) -> Result<()> {
+    let listener = UnixListener::bind(vsock::listener_path(&plan.vsock, ports::CLIPBOARD))?;
+    let name = plan.name.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let name = name.clone();
+            tokio::spawn(async move {
+                if let Err(e) = clipboard::handle(&name, stream).await {
+                    journal::log(&name, &format!("clipboard: {e:#}"));
                 }
             });
         }
