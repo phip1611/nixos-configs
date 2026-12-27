@@ -109,3 +109,23 @@ applies:
   exited early, e.g. a crashed virtiofsd.
 - If Cloud Hypervisor stops for a forbidden system call, the journal shows
   the call.
+
+## TODO
+
+- IDE integrations via MCP, e.g. RustRover's MCP server as a default in the
+  NixOS module. This needs a forward of selected host ports into the VM
+  (`--port`), and care: such servers can run commands on the host.
+- Export `claude-vm` and `codex-vm` as flake packages, so that they work
+  without the NixOS module.
+- NixOS VM tests in `nix flake check`: a smoke test and a broad test, both
+  with `--shell`, as CI has no agent logins.
+- Import the agents' sessions in a way that depends less on their file
+  layouts.
+- Paste images into Codex. It reads the clipboard via Wayland and X11
+  directly, not via `xclip`.
+- Support opencode. It keeps its sessions in SQLite, which makes importing
+  them harder.
+- Log more when a virtiofsd exits after a signal. Today, the journal only
+  shows its exit status and "no output".
+- Let several users of a host start VMs. Today, `/tmp/agent-vm/` belongs to
+  the first one.
