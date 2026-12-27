@@ -25,8 +25,10 @@ normal local session, but the agent only sees what you share. See
   sessions of the current directory (one-way), so `claude-vm --resume` and
   `codex-vm resume` can continue them.
 - Remote Control works. Each VM's hostname is `agent-vm-<project>`.
-- Claude Code copies via OSC 52, if the terminal supports it. Otherwise,
-  the agent can write the text to a file in `/tmp/agent-vm/`.
+- Ctrl+V pastes images from the host's clipboard into Claude Code. Text
+  pastes through the terminal. Claude Code copies via OSC 52, if the
+  terminal supports it. Otherwise, the agent can write the text to a file
+  in `/tmp/agent-vm/`.
 - No config file. vCPUs and memory follow the host (`nproc`, all RAM).
   System-wide defaults come from the NixOS module.
 
@@ -73,4 +75,5 @@ normal local session, but the agent only sees what you share. See
 
 - Claude Code's local session messaging between VMs. Several agents in one
   VM work as usual.
-- Pasting images, IDE integrations, Claude in Chrome, and GUI applications.
+- Pasting images into Codex, IDE integrations, Claude in Chrome, and GUI
+  applications.
