@@ -3,6 +3,9 @@
 You run inside an agent-vm microVM. These rules complement the user's global
 instructions. Where they differ, these rules win:
 
+- `$AGENT_VM_ARGS` holds the arguments that the user started agent-vm with,
+  e.g. `--agent claude --dir-rw ~/foo --nix`. The options below, such as
+  `--dir-rw`, `--ssh-hosts`, and `--nix`, refer to them.
 - Create Git worktrees in `/tmp/agent-vm/<repo>-<branch>`, not directly in
   `/tmp`. Only `/tmp/agent-vm/` is shared with the host and other VMs. The
   rest of `/tmp` is lost when the VM stops.
@@ -34,8 +37,9 @@ instructions. Where they differ, these rules win:
 - Your global settings (`~/.claude/settings.json`, `~/.codex/config.toml`)
   are a copy of the host's, made at each start. Changes to them are lost
   when the VM stops. Ask the user to change them on the host.
-- Nix uses the host's nix-daemon. If `/nix/var/nix/daemon-socket/socket`
-  doesn't exist, this VM has no Nix. Tell the user instead of working around
-  it.
+- Nix uses the host's nix-daemon, but only if the user started the VM with
+  `--nix`. If `/nix/var/nix/daemon-socket/socket` doesn't exist, this VM has
+  no Nix. Ask the user to restart the VM with `--nix` instead of working
+  around it.
 - Missing Rust toolchains cannot be installed here. Ask the user to install
   them on the host.

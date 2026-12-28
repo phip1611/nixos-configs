@@ -9,7 +9,8 @@ normal local session, but the agent only sees what you share. See
 - Agents: Claude Code (`claude-vm`) and Codex (`codex-vm`), like all tools
   from the host. The NixOS module installs each enabled agent from
   nixpkgs-unstable, with its command. Each gets the VM's rules (`/tmp`,
-  writable directories, network) in addition to the user's instructions.
+  writable directories, network) in addition to the user's instructions,
+  and agent-vm's arguments in `$AGENT_VM_ARGS`.
 - One VM per call, several at once. Ready in about 4 s. Closing the
   terminal stops the VM and everything it started.
 - Same environment as on the host: user, UID, home path, shell, tools,
@@ -58,9 +59,9 @@ normal local session, but the agent only sees what you share. See
 - `gh` and Git over HTTPS use the token of the host's `gh` login, or a
   dedicated token from `~/.config/agent-vm/gh-token` if it exists. Only the
   token enters the VM, not `~/.config/gh`.
-- Nix builds run on the host's nix-daemon as an untrusted user: via the
-  NixOS module's proxy, or directly if the daemon doesn't trust the user.
-  Otherwise, the VM has no Nix.
+- Nix only with `--nix`: builds run on the host's nix-daemon as an untrusted
+  user, via the NixOS module's proxy, or directly if the daemon doesn't trust
+  the user. Otherwise, agent-vm stops with an error.
 
 ## Resources
 

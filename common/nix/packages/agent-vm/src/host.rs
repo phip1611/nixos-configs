@@ -6,7 +6,7 @@ use crate::session::{self, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{codex, journal, ports, scratch, vsock};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, ValueEnum};
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -26,8 +26,8 @@ use tokio::time::{sleep, timeout};
 
 /// The nix-daemon proxy of the NixOS module. The nix-daemon decides per
 /// connection whether it trusts the client, by the user ID of the process
-/// that connects. The proxy connects as its own user, which isn't in
-/// `trusted-users`, so the guest is always untrusted.
+/// that connects. The proxy connects as its own user, which must not be in
+/// `trusted-users`. `nix_daemon()` checks that.
 const NIX_DAEMON_PROXY: &str = "/run/agent-vm/nix-daemon.socket";
 /// The host's nix-daemon. Cloud Hypervisor connects to it for the guest, as
 /// the user who runs agent-vm, so the guest is as trusted as this user. See
@@ -43,6 +43,9 @@ const SSH_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 /// have at most 107 bytes. With 24 and `/run/user/<uid>`, the longest path
 /// has at most 80 bytes.
 const MAX_NAME: usize = 24;
+/// The environment variable with agent-vm's arguments, for the agent in the
+/// VM, see `guest-AGENTS.md`. The guest's sshd accepts it, see `guest.nix`.
+const ARGS_ENV: &str = "AGENT_VM_ARGS";
 
 /// Runs a coding agent in an isolated microVM.
 ///
@@ -65,6 +68,10 @@ struct Cli {
     /// e.g. `git push` via SSH.
     #[arg(long)]
     ssh_hosts: bool,
+    /// Let the VM build with the host's nix-daemon, as an untrusted user.
+    /// Builds run on the host, see SECURITY.md.
+    #[arg(long)]
+    nix: bool,
     /// Don't let the agent paste images from the host's clipboard.
     #[arg(long)]
     no_clipboard: bool,
@@ -221,10 +228,14 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         "agent-vm-{}",
         project_name(&shares::project_dir(&session.cwd))
     );
-    let nix_daemon = nix_daemon().await;
-    if let Err(reason) = &nix_daemon {
-        eprintln!("agent-vm: no Nix in the VM: {reason}");
-    }
+    let nix_daemon = match session.cli.nix {
+        true => Some(
+            nix_daemon()
+                .await
+                .map_err(|reason| anyhow!("cannot use Nix in the VM: {reason}"))?,
+        ),
+        false => None,
+    };
     let tags = session::write(
         &config_dir,
         &session.user,
@@ -232,7 +243,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &shares::project_key(&session.cwd).unwrap_or_default(),
         &session.shares,
         &ssh_key,
-        nix_daemon.is_ok(),
+        nix_daemon.is_some(),
     )?;
     codex::copy_sessions(
         &session.user.home,
@@ -285,7 +296,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         ssh_auth_sock: env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
         allow_all_ssh: session.cli.ssh_hosts,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
-        nix_daemon_socket: nix_daemon.as_ref().ok().map(PathBuf::from),
+        nix_daemon_socket: nix_daemon.map(PathBuf::from),
         clipboard: !session.cli.no_clipboard,
         scratch_disk: session.scratch_disk.as_raw_fd(),
         console_log: session.cli.debug,
@@ -297,10 +308,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
             "starting: {} vCPUs, {} MiB, Nix: {}, shares: {}",
             plan.vcpus,
             plan.memory_mib,
-            match &nix_daemon {
-                Ok(socket) => socket,
-                Err(_) => "none",
-            },
+            nix_daemon.unwrap_or("none"),
             describe_shares(session)
         ),
     );
@@ -342,12 +350,15 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
     result
 }
 
-/// The ready line's summary: writable directories, and whether all SSH
-/// logins are allowed.
+/// The ready line's summary: writable directories, whether all SSH logins
+/// are allowed, and whether the VM has Nix.
 fn summary(session: &Session, writable: &[String]) -> String {
     let mut out = format!("writable: {}", writable.join(", "));
     if session.cli.ssh_hosts {
         out.push_str(" · all SSH logins");
+    }
+    if session.cli.nix {
+        out.push_str(" · Nix");
     }
     out
 }
@@ -434,7 +445,8 @@ async fn run_ssh(
         key.with_file_name("known_hosts").display()
     );
     // `-F /dev/null`: no user or system ssh config. The terminal's color
-    // support goes to the agent, as on the host.
+    // support goes to the agent, as on the host, and so do agent-vm's
+    // arguments, so that it knows how the VM was started.
     let mut cmd = Command::new("ssh");
     cmd.args(["-F", "/dev/null", "-i"]).arg(key);
     for opt in [
@@ -442,6 +454,7 @@ async fn run_ssh(
         "IdentityAgent=none",
         "StrictHostKeyChecking=yes",
         "SendEnv=COLORTERM",
+        &format!("SendEnv={ARGS_ENV}"),
         &known_hosts,
         &proxy,
         "ProxyUseFdpass=yes",
@@ -455,7 +468,8 @@ async fn run_ssh(
     })
     .arg(format!("{}@{}", session.user.name, session::SSH_HOST_ALIAS))
     .arg("--")
-    .arg(remote);
+    .arg(remote)
+    .env(ARGS_ENV, invocation(env::args_os().skip(1)));
     let mut ssh = cmd.kill_on_drop(true).spawn().context("cannot run ssh")?;
     let status = tokio::select! {
         status = ssh.wait() => status?,
@@ -485,24 +499,29 @@ async fn run_ssh(
 /// A trusted user can change what the host runs, e.g. by importing unsigned
 /// store paths or by turning off the build sandbox. So the guest must always
 /// be untrusted: via the proxy, or via the host's daemon if it doesn't trust
-/// the user. The daemon itself answers that, which also covers groups in
-/// `trusted-users`.
+/// the user. The daemon itself answers whether it trusts the connection,
+/// which also covers groups and `*` in `trusted-users`.
 async fn nix_daemon() -> Result<&'static str, &'static str> {
-    if Path::new(NIX_DAEMON_PROXY).exists() {
-        return Ok(NIX_DAEMON_PROXY);
-    }
-    if !Path::new(HOST_NIX_DAEMON).exists() {
+    let socket = if Path::new(NIX_DAEMON_PROXY).exists() {
+        NIX_DAEMON_PROXY
+    } else if Path::new(HOST_NIX_DAEMON).exists() {
+        HOST_NIX_DAEMON
+    } else {
         return Err("the host has no nix-daemon");
-    }
+    };
     let output = Command::new("nix")
         .args(["--extra-experimental-features", "nix-command"])
         .args(["store", "info", "--json", "--store"])
-        .arg(format!("unix://{HOST_NIX_DAEMON}"))
+        .arg(format!("unix://{socket}"))
         .stderr(Stdio::null())
         .output()
         .await;
     match output {
-        Ok(out) if out.status.success() && reports_untrusted(&out.stdout) => Ok(HOST_NIX_DAEMON),
+        Ok(out) if out.status.success() && reports_untrusted(&out.stdout) => Ok(socket),
+        Ok(out) if out.status.success() && socket == NIX_DAEMON_PROXY => Err(
+            "the nix-daemon trusts the nix-daemon proxy of agent-vm's NixOS module, check \
+             `trusted-users`",
+        ),
         Ok(out) if out.status.success() => Err(
             "the nix-daemon trusts you, and the nix-daemon proxy of agent-vm's NixOS module is \
              missing",
@@ -581,6 +600,21 @@ impl Signals {
             _ = self.terminate.recv() => libc::SIGTERM,
         }
     }
+}
+
+/// The arguments as a shell would show them: quoted only where needed.
+fn invocation(args: impl Iterator<Item = OsString>) -> String {
+    let args: Vec<_> = args
+        .map(|arg| {
+            let arg = arg.to_string_lossy().into_owned();
+            let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:,+@~".contains(c);
+            match !arg.is_empty() && arg.chars().all(plain) {
+                true => arg,
+                false => session::shell_quote(&arg),
+            }
+        })
+        .collect();
+    args.join(" ")
 }
 
 /// Quotes an argument for the guest's shell.
@@ -677,6 +711,15 @@ mod tests {
         assert!(!reports_untrusted(br#"{"trusted":true,"url":"daemon"}"#));
         assert!(!reports_untrusted(br#"{"url":"local"}"#));
         assert!(!reports_untrusted(b""));
+    }
+
+    #[test]
+    fn invocation_quotes_only_where_needed() {
+        let args = ["--agent", "claude", "--dir-ro", "/a b", "-p", "it's", ""];
+        assert_eq!(
+            invocation(args.into_iter().map(OsString::from)),
+            r"--agent claude --dir-ro '/a b' -p 'it'\''s' ''"
+        );
     }
 
     #[test]

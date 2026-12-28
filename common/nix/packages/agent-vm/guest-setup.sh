@@ -141,8 +141,8 @@ if [ ${#ssh_files[@]} -gt 0 ]; then
   as_user cp -f "${ssh_files[@]}" "$AVM_HOME/.ssh/"
 fi
 
-# The host gives the guest a nix-daemon, or none, see `nix_daemon()` in
-# `src/host.rs`. Without one, the forward to it doesn't start.
+# The host gives the guest a nix-daemon only with `--nix`, see
+# `nix_daemon()` in `src/host.rs`. Without one, the forward to it doesn't start.
 if [ "$AVM_NIX" = 1 ]; then
   touch /run/agent-vm/nix
 fi

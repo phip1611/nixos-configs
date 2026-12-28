@@ -4,7 +4,7 @@
 # Installs a command with default directories for each enabled agent
 # (`claude-vm`, `codex-vm`), the agents themselves from
 # nixpkgs-unstable, and the nix-daemon proxy that lets VMs build as an
-# untrusted user.
+# untrusted user with `--nix`.
 
 {
   config,
@@ -116,7 +116,8 @@ in
     environment.systemPackages =
       lib.attrValues enabledAgents ++ map agentWrapper (lib.attrNames enabledAgents);
 
-    # VMs talk to the host's nix-daemon through this proxy. It connects as a
+    # VMs started with `--nix` talk to the host's nix-daemon through this
+    # proxy. It connects as a
     # dynamic user, which is not in `trusted-users`. A trusted user could,
     # e.g., import unsigned store paths, and thereby change what the host
     # runs.
