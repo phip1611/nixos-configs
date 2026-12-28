@@ -6,7 +6,7 @@ use crate::session::{self, User};
 use crate::shares::{self, Inputs, Share};
 use crate::vm::{self, Filesystem, Plan, Vm};
 use crate::{codex, journal, ports, scratch, vsock};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, ValueEnum};
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -65,6 +65,10 @@ struct Cli {
     /// e.g. `git push` via SSH.
     #[arg(long)]
     ssh_hosts: bool,
+    /// Let the VM build with the host's nix-daemon, as an untrusted user.
+    /// Builds run on the host, see SECURITY.md.
+    #[arg(long)]
+    nix: bool,
     /// Don't let the agent paste images from the host's clipboard.
     #[arg(long)]
     no_clipboard: bool,
@@ -221,10 +225,14 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         "agent-vm-{}",
         project_name(&shares::project_dir(&session.cwd))
     );
-    let nix_daemon = nix_daemon().await;
-    if let Err(reason) = &nix_daemon {
-        eprintln!("agent-vm: no Nix in the VM: {reason}");
-    }
+    let nix_daemon = match session.cli.nix {
+        true => Some(
+            nix_daemon()
+                .await
+                .map_err(|reason| anyhow!("cannot use Nix in the VM: {reason}"))?,
+        ),
+        false => None,
+    };
     let tags = session::write(
         &config_dir,
         &session.user,
@@ -232,7 +240,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         &shares::project_key(&session.cwd).unwrap_or_default(),
         &session.shares,
         &ssh_key,
-        nix_daemon.is_ok(),
+        nix_daemon.is_some(),
     )?;
     codex::copy_sessions(
         &session.user.home,
@@ -285,7 +293,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
         ssh_auth_sock: env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
         allow_all_ssh: session.cli.ssh_hosts,
         known_hosts: session.user.home.join(".ssh/known_hosts"),
-        nix_daemon_socket: nix_daemon.as_ref().ok().map(PathBuf::from),
+        nix_daemon_socket: nix_daemon.map(PathBuf::from),
         clipboard: !session.cli.no_clipboard,
         scratch_disk: session.scratch_disk.as_raw_fd(),
         console_log: session.cli.debug,
@@ -297,10 +305,7 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
             "starting: {} vCPUs, {} MiB, Nix: {}, shares: {}",
             plan.vcpus,
             plan.memory_mib,
-            match &nix_daemon {
-                Ok(socket) => socket,
-                Err(_) => "none",
-            },
+            nix_daemon.unwrap_or("none"),
             describe_shares(session)
         ),
     );
@@ -342,12 +347,15 @@ async fn run_vm(session: &Session, signals: &mut Signals) -> Result<ExitCode> {
     result
 }
 
-/// The ready line's summary: writable directories, and whether all SSH
-/// logins are allowed.
+/// The ready line's summary: writable directories, whether all SSH logins
+/// are allowed, and whether the VM has Nix.
 fn summary(session: &Session, writable: &[String]) -> String {
     let mut out = format!("writable: {}", writable.join(", "));
     if session.cli.ssh_hosts {
         out.push_str(" · all SSH logins");
+    }
+    if session.cli.nix {
+        out.push_str(" · Nix");
     }
     out
 }

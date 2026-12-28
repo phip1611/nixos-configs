@@ -58,9 +58,9 @@ normal local session, but the agent only sees what you share. See
 - `gh` and Git over HTTPS use the token of the host's `gh` login, or a
   dedicated token from `~/.config/agent-vm/gh-token` if it exists. Only the
   token enters the VM, not `~/.config/gh`.
-- Nix builds run on the host's nix-daemon as an untrusted user: via the
-  NixOS module's proxy, or directly if the daemon doesn't trust the user.
-  Otherwise, the VM has no Nix.
+- Nix only with `--nix`: builds run on the host's nix-daemon as an untrusted
+  user, via the NixOS module's proxy, or directly if the daemon doesn't trust
+  the user. Otherwise, agent-vm stops with an error.
 
 ## Resources
 

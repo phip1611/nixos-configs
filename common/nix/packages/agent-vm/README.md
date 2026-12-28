@@ -11,7 +11,7 @@ and benchmarks to balance performance, security, and convenience.
 
 ```text
 agent-vm --agent claude|codex [--dir-ro PATH]... [--dir-rw PATH]...
-         [--ssh-hosts] [--no-clipboard] [--shell] [AGENT_ARGS...]
+         [--ssh-hosts] [--nix] [--no-clipboard] [--shell] [AGENT_ARGS...]
 ```
 
 The current directory (or its Git repository) is shared read-write. All other
@@ -22,7 +22,8 @@ them to the agent: `claude-vm -- --debug`. On NixOS, enable the module
 `claude-vm` and `codex-vm` (`agent-vm --agent ...`, with the same options)
 for the agents you enable, default directories (`~/dev`, `~/Downloads`, and
 `/etc/bootitems` read-only, `~/workloads` read-write for Cloud Hypervisor's
-integration tests), and a nix-daemon proxy, see [Nix in the VM](#nix-in-the-vm).
+integration tests), and a nix-daemon proxy for `--nix`, see
+[Nix in the VM](#nix-in-the-vm).
 
 See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 [SECURITY.md](SECURITY.md) for the threat model.
@@ -50,16 +51,19 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for what it does and
 
 ## Nix in the VM
 
-`nix build`, `nix shell`, and the like in the VM use the host's nix-daemon,
-as an untrusted user. A trusted user could change what the host runs, e.g.
-by importing unsigned store paths. agent-vm uses the first of these that
-applies:
+With `--nix`, `nix build`, `nix shell`, and the like in the VM use the
+host's nix-daemon, as an untrusted user. Without it, the VM has no Nix. The
+builds run on the host, so `--nix` makes the host's nix-daemon and its build
+sandbox part of the isolation boundary, see [SECURITY.md](SECURITY.md).
+
+A trusted user could change what the host runs, e.g. by importing unsigned
+store paths. agent-vm uses the first of these that applies:
 
 1. The nix-daemon proxy of the NixOS module, which connects as an untrusted
    user.
 2. The host's nix-daemon directly, if it doesn't trust you, i.e. you are not
    in its `trusted-users`.
-3. None: the VM has no Nix, and agent-vm says so at start.
+3. None: agent-vm stops with an error.
 
 ## How It Works
 
@@ -82,7 +86,7 @@ applies:
 - **Network:** passt gives the guest the host's network, except for the
   host's loopback services. DNS goes to the host's resolver.
 - **SSH key and Nix:** proxies on the host forward signature requests to the
-  host's ssh-agent and builds to the host's nix-daemon. Without
+  host's ssh-agent and, with `--nix`, builds to the host's nix-daemon. Without
   `--ssh-hosts`, the ssh-agent proxy only allows Git signatures and logins
   as `git`, e.g. `git push` via SSH.
 - **Clipboard:** the guest's `xclip` asks a proxy on the host for the
