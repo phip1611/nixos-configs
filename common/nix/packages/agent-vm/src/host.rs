@@ -43,6 +43,9 @@ const SSH_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 /// have at most 107 bytes. With 24 and `/run/user/<uid>`, the longest path
 /// has at most 80 bytes.
 const MAX_NAME: usize = 24;
+/// The environment variable with agent-vm's arguments, for the agent in the
+/// VM, see `guest-AGENTS.md`. The guest's sshd accepts it, see `guest.nix`.
+const ARGS_ENV: &str = "AGENT_VM_ARGS";
 
 /// Runs a coding agent in an isolated microVM.
 ///
@@ -442,7 +445,8 @@ async fn run_ssh(
         key.with_file_name("known_hosts").display()
     );
     // `-F /dev/null`: no user or system ssh config. The terminal's color
-    // support goes to the agent, as on the host.
+    // support goes to the agent, as on the host, and so do agent-vm's
+    // arguments, so that it knows how the VM was started.
     let mut cmd = Command::new("ssh");
     cmd.args(["-F", "/dev/null", "-i"]).arg(key);
     for opt in [
@@ -450,6 +454,7 @@ async fn run_ssh(
         "IdentityAgent=none",
         "StrictHostKeyChecking=yes",
         "SendEnv=COLORTERM",
+        &format!("SendEnv={ARGS_ENV}"),
         &known_hosts,
         &proxy,
         "ProxyUseFdpass=yes",
@@ -463,7 +468,8 @@ async fn run_ssh(
     })
     .arg(format!("{}@{}", session.user.name, session::SSH_HOST_ALIAS))
     .arg("--")
-    .arg(remote);
+    .arg(remote)
+    .env(ARGS_ENV, invocation(env::args_os().skip(1)));
     let mut ssh = cmd.kill_on_drop(true).spawn().context("cannot run ssh")?;
     let status = tokio::select! {
         status = ssh.wait() => status?,
@@ -591,6 +597,21 @@ impl Signals {
     }
 }
 
+/// The arguments as a shell would show them: quoted only where needed.
+fn invocation(args: impl Iterator<Item = OsString>) -> String {
+    let args: Vec<_> = args
+        .map(|arg| {
+            let arg = arg.to_string_lossy().into_owned();
+            let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:,+@~".contains(c);
+            match !arg.is_empty() && arg.chars().all(plain) {
+                true => arg,
+                false => session::shell_quote(&arg),
+            }
+        })
+        .collect();
+    args.join(" ")
+}
+
 /// Quotes an argument for the guest's shell.
 fn quote(arg: &OsStr) -> Result<String> {
     let arg = arg
@@ -685,6 +706,15 @@ mod tests {
         assert!(!reports_untrusted(br#"{"trusted":true,"url":"daemon"}"#));
         assert!(!reports_untrusted(br#"{"url":"local"}"#));
         assert!(!reports_untrusted(b""));
+    }
+
+    #[test]
+    fn invocation_quotes_only_where_needed() {
+        let args = ["--agent", "claude", "--dir-ro", "/a b", "-p", "it's", ""];
+        assert_eq!(
+            invocation(args.into_iter().map(OsString::from)),
+            r"--agent claude --dir-ro '/a b' -p 'it'\''s' ''"
+        );
     }
 
     #[test]

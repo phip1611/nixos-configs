@@ -219,7 +219,12 @@ in
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
       PermitRootLogin = "no";
-      AcceptEnv = [ "COLORTERM" ];
+      # `AGENT_VM_ARGS`: how agent-vm was started, see `ARGS_ENV` in
+      # `src/host.rs`.
+      AcceptEnv = [
+        "COLORTERM"
+        "AGENT_VM_ARGS"
+      ];
       # Login only works with the per-VM key, and the user has no password.
       # Without PAM, sshd doesn't wait for setuid helpers or start a systemd
       # user manager per login. guest-setup.sh creates XDG_RUNTIME_DIR.

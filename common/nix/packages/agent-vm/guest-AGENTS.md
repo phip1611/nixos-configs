@@ -3,6 +3,9 @@
 You run inside an agent-vm microVM. These rules complement the user's global
 instructions. Where they differ, these rules win:
 
+- `$AGENT_VM_ARGS` holds the arguments that the user started agent-vm with,
+  e.g. `--agent claude --dir-rw ~/foo --nix`. The options below, such as
+  `--dir-rw`, `--ssh-hosts`, and `--nix`, refer to them.
 - Create Git worktrees in `/tmp/agent-vm/<repo>-<branch>`, not directly in
   `/tmp`. Only `/tmp/agent-vm/` is shared with the host and other VMs. The
   rest of `/tmp` is lost when the VM stops.
