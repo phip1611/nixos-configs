@@ -59,8 +59,8 @@ sandbox part of the isolation boundary, see [SECURITY.md](SECURITY.md).
 A trusted user could change what the host runs, e.g. by importing unsigned
 store paths. agent-vm uses the first of these that applies:
 
-1. The nix-daemon proxy of the NixOS module, which connects as an untrusted
-   user.
+1. The nix-daemon proxy of the NixOS module, which connects as its own
+   user. agent-vm checks that the nix-daemon doesn't trust it.
 2. The host's nix-daemon directly, if it doesn't trust you, i.e. you are not
    in its `trusted-users`.
 3. None: agent-vm stops with an error.

@@ -26,8 +26,8 @@ use tokio::time::{sleep, timeout};
 
 /// The nix-daemon proxy of the NixOS module. The nix-daemon decides per
 /// connection whether it trusts the client, by the user ID of the process
-/// that connects. The proxy connects as its own user, which isn't in
-/// `trusted-users`, so the guest is always untrusted.
+/// that connects. The proxy connects as its own user, which must not be in
+/// `trusted-users`. `nix_daemon()` checks that.
 const NIX_DAEMON_PROXY: &str = "/run/agent-vm/nix-daemon.socket";
 /// The host's nix-daemon. Cloud Hypervisor connects to it for the guest, as
 /// the user who runs agent-vm, so the guest is as trusted as this user. See
@@ -499,24 +499,29 @@ async fn run_ssh(
 /// A trusted user can change what the host runs, e.g. by importing unsigned
 /// store paths or by turning off the build sandbox. So the guest must always
 /// be untrusted: via the proxy, or via the host's daemon if it doesn't trust
-/// the user. The daemon itself answers that, which also covers groups in
-/// `trusted-users`.
+/// the user. The daemon itself answers whether it trusts the connection,
+/// which also covers groups and `*` in `trusted-users`.
 async fn nix_daemon() -> Result<&'static str, &'static str> {
-    if Path::new(NIX_DAEMON_PROXY).exists() {
-        return Ok(NIX_DAEMON_PROXY);
-    }
-    if !Path::new(HOST_NIX_DAEMON).exists() {
+    let socket = if Path::new(NIX_DAEMON_PROXY).exists() {
+        NIX_DAEMON_PROXY
+    } else if Path::new(HOST_NIX_DAEMON).exists() {
+        HOST_NIX_DAEMON
+    } else {
         return Err("the host has no nix-daemon");
-    }
+    };
     let output = Command::new("nix")
         .args(["--extra-experimental-features", "nix-command"])
         .args(["store", "info", "--json", "--store"])
-        .arg(format!("unix://{HOST_NIX_DAEMON}"))
+        .arg(format!("unix://{socket}"))
         .stderr(Stdio::null())
         .output()
         .await;
     match output {
-        Ok(out) if out.status.success() && reports_untrusted(&out.stdout) => Ok(HOST_NIX_DAEMON),
+        Ok(out) if out.status.success() && reports_untrusted(&out.stdout) => Ok(socket),
+        Ok(out) if out.status.success() && socket == NIX_DAEMON_PROXY => Err(
+            "the nix-daemon trusts the nix-daemon proxy of agent-vm's NixOS module, check \
+             `trusted-users`",
+        ),
         Ok(out) if out.status.success() => Err(
             "the nix-daemon trusts you, and the nix-daemon proxy of agent-vm's NixOS module is \
              missing",
