@@ -172,11 +172,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796138873,
-        "narHash": "sha256-8Rw3M6ByKMaKYS0YTkEqiQPvOSyrAmmtGrMYQQDVMmU=",
+        "lastModified": 1798816528,
+        "narHash": "sha256-svNYFfcNAtqf45NB6V/AV5YdlfrVuJUen3RczYX644Y=",
         "owner": "phip1611",
         "repo": "slidev-slides",
-        "rev": "231e43780e0215dd31948a527a01509b706689ed",
+        "rev": "f736c298ab14510ca8542e83b80561fd59baf9ad",
         "type": "github"
       },
       "original": {
